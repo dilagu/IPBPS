@@ -1,3 +1,8 @@
+"""
+Diego Laborda Gutiérrez
+Non-linear Integer Bilevel Programming Solver
+"""
+
 from poly import *
 import cplex
 from cplex.callbacks import Context, ContextType, CallbackInfo
@@ -10,10 +15,34 @@ from mosek.fusion import ProblemStatus, SolutionStatus
 import sys
 
 def cplexAddPolyConstraints(model, problem):
+    """
+    Add all linear and quadratic constraints from problem to cplex model.
+
+    Parameters
+    ----------
+    model : cplex.Cplex
+        cplex model
+    problem : ProblemData
+        problem data
+    """
+    
     for p in problem.upperPoly + problem.lowerPoly:
         cplexAddPolyConstraint(model, problem.n, p)
 
 def cplexAddPolyConstraint(model, n, p):
+    """
+    Add linear or quadratic polynomial constraint to cplex model.
+
+    Parameters
+    ----------
+    model : cplex.Cplex
+        cplex model
+    n : int
+        number of variables
+    p : list
+        list of polynomial coefficients in grlex
+    """
+    
     lin = [[i,p[1+i]] for i in range(n) if p[1+i] != 0 ]
     lin = [list(row) for row in zip(*lin)]
 
@@ -48,6 +77,24 @@ def cplexAddPolyConstraint(model, n, p):
         model.linear_constraints.add(rhs=[-p[0]], lin_expr=[lin], senses="L")
 
 def solveLower(x, problem):
+    """
+    Solve lower problem at a fixed x solution.
+
+    Parameters
+    ----------
+    x : list
+        list of fixed x upper variables.
+    problem : ProblemData
+        problem data
+
+    Returns
+    -------
+    float
+        lower problem optimal objective value
+    list
+        lower problem optimal solution
+    """
+    
     lower = cplex.Cplex()
     lower.objective.set_sense(lower.objective.sense.minimize)
     varnames = [f"x{i}" for i in range(problem.n1)] + [f"y{i}" for i in range(problem.n2)]
@@ -64,6 +111,9 @@ def solveLower(x, problem):
     
 
 class ProblemData:
+    """
+    Class to contain all problem data: number of upper and lower variables, upper and lower constraints, upper and lower objective functions.
+    """
 
     def __init__(self, n1, n2, upperPoly, lowerPoly, upperObj, lowerObj):
         self.n1 = n1
@@ -75,6 +125,33 @@ class ProblemData:
         self.lowerObj = lowerObj[:]
 
 def cutgen(r, xstar, problem, yhat, eps=0.5):
+    """
+    Generate disjunctive cut to separate xstar from bilevel feasible region.
+
+    Parameters
+    ----------
+    r : int
+        order of Putinar relaxation
+    xstar : list
+        list of variable values to separate
+    problem : ProblemData
+        problem data
+    yhat : list
+        list of variable values of improving lower problem solution
+    eps : float, optional
+        amount to inflate bilevel-free set (0.5 by default, should in (0,1))
+
+    Returns
+    -------
+    float
+        cut generation program optimal objective value, ie., cut depth (None if program fails)
+    list
+        list of coefficients of cut in grlex (None if program fails)
+    mosek.fusion.SolutionStatus
+        cut generation program solution status
+    mosek.fusion.ProblemStatus
+        cut generation program problem status
+    """
     allPoly = problem.upperPoly + problem.lowerPoly
 
     rAll = [ceil(degree(p, problem.n)/2) for p in allPoly]
@@ -121,15 +198,15 @@ def cutgen(r, xstar, problem, yhat, eps=0.5):
     zstar = u(xstar, 2*r)
     M.objective(mk.ObjectiveSense.Minimize, mk.Expr.dot(alpha, zstar))
     
-    M.constraint(alpha == localizingConjugate(r,r,problem.n,[1],LambdaG) - \
-                          localizingConjugate(r-rG,r,problem.n,lowerObjTemp,GammaG) - \
-                          sum([localizingConjugate(r-rAll[i],r,problem.n,allPoly[i],DeltaG[i]) for i in range(m)])
+    M.constraint(alpha == localizingConjugate(r,problem.n,[1],LambdaG) - \
+                          localizingConjugate(r,problem.n,lowerObjTemp,GammaG) - \
+                          sum([localizingConjugate(r,problem.n,allPoly[i],DeltaG[i]) for i in range(m)])
                 )
     
     for j in range(m2):
-        M.constraint(alpha == localizingConjugate(r,r,problem.n,[1],Lambda[j]) + \
-                              localizingConjugate(r-rLower[j],r,problem.n,lowerPolyHat[j],Gamma[j]) - \
-                              sum([localizingConjugate(r-rAll[i],r,problem.n,allPoly[i],Delta[j][i]) for i in range(m)])
+        M.constraint(alpha == localizingConjugate(r,problem.n,[1],Lambda[j]) + \
+                              localizingConjugate(r,problem.n,lowerPolyHat[j],Gamma[j]) - \
+                              sum([localizingConjugate(r,problem.n,allPoly[i],Delta[j][i]) for i in range(m)])
                     )
     
     M.constraint(mk.Expr.vstack(1,alpha[1:problem.n+1]), mk.Domain.inQCone())
@@ -145,6 +222,10 @@ def cutgen(r, xstar, problem, yhat, eps=0.5):
     return M.primalObjValue(), -alpha.level()[:problem.n+1], M.getPrimalSolutionStatus(), M.getProblemStatus()
 
 class InfoBranchCallback(cplex.callbacks.BranchCallback):
+    """
+    Branch Callback to attach the previously generated cuts and branching information to each node of the B&B tree.
+    """
+    
     def __call__(self):
         # Current node ID becomes the parent ID for generated children
         current_node_id = self.get_node_ID()
@@ -168,6 +249,10 @@ class InfoBranchCallback(cplex.callbacks.BranchCallback):
             )
 
 class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
+    """
+    Constraint Callback to generate locally valid cuts at each bilevel-infeasible node.
+    """
+    
     def __call__(self):
         sol = self.get_values(self.varnames)
 
@@ -253,6 +338,21 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
         self.set_node_data({"cuts" : prevCuts + [cutPoly], "branching" : branching})
 
 def solve(problem, cutTol=0.001, r=2, initialR=1):
+    """
+    Solve non-linear integer bilevel program.
+
+    Parameters
+    ----------
+    problem : ProblemData
+        problem data
+    cutTol : float
+        minimal allowed cut depth. the cut generation program will try to find a higher order cut if cut depth is smaller. (0.001 by default)
+    r : int
+        maximum order of Putinar relaxation to try (2 by default)
+    initialR : int
+        initial order of Putinar relaxation to try (1 by default)
+    """
+    
     p = cplex.Cplex()
     p.objective.set_sense(p.objective.sense.minimize)
     

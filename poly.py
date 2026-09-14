@@ -1,3 +1,8 @@
+"""
+Diego Laborda Gutiérrez
+Moment theory polynomial utilities
+"""
+
 import numpy as np
 from math import comb, floor, ceil, factorial
 from copy import deepcopy
@@ -10,6 +15,22 @@ def rangeS(d,n):
     return range(s(d,n))
 
 def degree(f, n):
+    """
+    Degree of polynomial.
+
+    Parameters
+    ----------
+    f : list
+        list of polynomial coefficients in grlex
+    n : int
+        number of variables
+
+    Returns
+    -------
+    int
+        degree of the polynomial
+    """
+    
     d = 0
 
     f = np.trim_zeros(f, trim="b")
@@ -18,6 +39,22 @@ def degree(f, n):
     return d
 
 def grlex(i, n):
+    """
+    i-th monomial in grlex.
+
+    Parameters
+    ----------
+    i : int
+        index of monomial
+    n : int
+        number of variables
+
+    Returns
+    -------
+    numpy.ndarray
+        monomial as vector of exponents
+    """
+    
     alpha = np.zeros(n)
     if i == 0:
         return alpha
@@ -38,20 +75,87 @@ def grlex(i, n):
     return alpha
 
 def grlexinv(alpha):
+    """
+    Index of monomial in grlex.
+
+    Parameters
+    ----------
+    alpha : numpy.ndarray
+        monomial as vector of exponents
+
+    Returns
+    -------
+    int
+        index of monomial
+    """
+    
     if len(alpha) == 1:
         return int(alpha[0])
 
     return comb(int(len(alpha) + sum(alpha) - 1), len(alpha)) + grlexinv(alpha[1:])
 
 def exponentFactorial(alpha):
+    """
+    Product of factorials of exponents of monomial.
+
+    Parameters
+    ----------
+    alpha : numpy.ndarray
+        monomial
+
+    Returns
+    -------
+    int
+        product of factorial of exponents
+    """
+    
     if len(alpha) == 0:
         return 1
     return factorial(int(alpha[0])) * exponentFactorial(alpha[1:])
 
 def momentMatrixComponent(d, n, gamma):
+    """
+    Component corresponding to monomial gamma of d-th moment matrix.
+
+    Parameters
+    ----------
+    d : int
+        order of moment matrix
+    n : int
+        number of variables
+    gamma : numpy.ndarray
+        monomial corresponding to component
+
+    Returns
+    -------
+    matrix
+        component of d-th moment matrix corresponding to gamma
+    """
+    
     return np.matrix([[1 if (grlex(i,n) + grlex(j,n) == gamma).all() else 0 for j in rangeS(d,n)] for i in rangeS(d,n)])
 
 def localizingMatrixComponent(d, n, gamma, f):
+    """
+    Component corresponding to monomial gamma of d-th localizing matrix of polynomial f.
+
+
+    Parameters
+    ----------
+    d : int
+        order of localizing matrix
+    n : int
+        number of variables
+    gamma : numpy.ndarray
+        monomial corresponding to component
+    f : list
+        list of polynomial coefficients in grlex
+
+    Returns
+    -------
+    numpy.matrix
+        component of d-th localizing matrix corresponding to gamma and f
+    """
+    
     mat = np.zeros((s(d,n), s(d,n)))
     
     for i in rangeS(sum(gamma),n):
@@ -62,10 +166,46 @@ def localizingMatrixComponent(d, n, gamma, f):
 
     return mat
 
-def localizingConjugate(d, r, n, f, X):
+def localizingConjugate(r, n, f, X):
+    """
+    Conjugate to r-th localizing matrix of polynomial f evaluated at matrix X.
+
+    Parameters
+    ----------
+    r : int
+        order of localizing matrix
+    n : int
+        number of variables
+    f : list
+        list of polynomial coefficients in grlex
+    X : mosek.fusion.Expression
+        matrix at which to evaluate the conjugate
+
+    Returns
+    -------
+    mosek.fusion.Expression
+        conjugate evaluated at X
+    """
+    
+    d = r - ceil(degree(f,n)/2)
     return Expr.vstack([Expr.dot(localizingMatrixComponent(d, n, grlex(i,n), f), X) for i in rangeS(2*r,n)])
 
 def u(x, d):
+    """
+    Lifting of x variables to moment space.
+
+    Parameters
+    ----------
+    x : list or ndarray
+        variables to lift
+    d : int
+        order of moment space
+
+    Returns
+    -------
+    ndarray
+        lifted vector of monomials
+    """
     n = len(x)
     vec = np.zeros(s(d, n))
     for i in rangeS(d, n):
@@ -74,6 +214,24 @@ def u(x, d):
     return vec
 
 def evalPoly(n, p, x):
+    """
+    Polynomial evaluation.
+
+    Parameters
+    ----------
+    n : int
+        number of variables
+    p : list
+        list of polynomial coefficients in grlex
+    x : list
+        list of variable values (can be solver variables)
+
+    Returns
+    -------
+    float or solver expression
+        result of evaluation
+    """
+    
     total = 0
     for i in range(len(p)):
         temp = p[i]
@@ -86,6 +244,25 @@ def evalPoly(n, p, x):
     return total
 
 def diffPoly(n, p, i, times=1):
+    """
+    Differentiate polynomial p with respect to variable i.
+
+    Parameters
+    ----------
+    n : int
+        number of variables
+    p : list
+        list of polynomial coefficients in grlex
+    i : int
+        index of variable to differentiate with respect to
+    times : int, optional
+        amount of times to differentiate (1 by default)
+
+    Returns
+    -------
+    list
+        differentiated polynomial 
+    """
     if times == 0:
         return p
     pp = [0]*len(p)
@@ -98,6 +275,24 @@ def diffPoly(n, p, i, times=1):
     return diffPoly(n, pp, i, times-1)
 
 def diffPolyMon(n, p, alpha):
+    """
+    Differentiate polynomial p with respect to monomial alpha
+
+    Parameters
+    ----------
+    n : int
+        number of variables
+    p : list
+        list of polynomial coefficients in grlex
+    alpha : ndarray
+        monomial to differentiate with respect to
+
+    Returns
+    -------
+    list
+        differentiated polynomial 
+    """
+    
     temp = p[:]
     for k in range(n):
         temp = diffPoly(n, temp, k, times=alpha[k])
