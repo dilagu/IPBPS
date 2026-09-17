@@ -166,14 +166,16 @@ def localizingMatrixComponent(d, n, gamma, f):
 
     return mat
 
-def localizingConjugate(r, n, f, X):
+def localizingConjugate(d, r, n, f, X):
     """
     Conjugate to r-th localizing matrix of polynomial f evaluated at matrix X.
 
     Parameters
     ----------
+    d : int
+	order of localizing matrix (usually r - ceil(degree(f)/2))
     r : int
-        order of localizing matrix
+        order of Lasserre relaxation
     n : int
         number of variables
     f : list
@@ -187,7 +189,6 @@ def localizingConjugate(r, n, f, X):
         conjugate evaluated at X
     """
     
-    d = r - ceil(degree(f,n)/2)
     return Expr.vstack([Expr.dot(localizingMatrixComponent(d, n, grlex(i,n), f), X) for i in rangeS(2*r,n)])
 
 def u(x, d):

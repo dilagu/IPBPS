@@ -198,15 +198,15 @@ def cutgen(r, xstar, problem, yhat, eps=0.5):
     zstar = u(xstar, 2*r)
     M.objective(mk.ObjectiveSense.Minimize, mk.Expr.dot(alpha, zstar))
     
-    M.constraint(alpha == localizingConjugate(r,problem.n,[1],LambdaG) - \
-                          localizingConjugate(r,problem.n,lowerObjTemp,GammaG) - \
-                          sum([localizingConjugate(r,problem.n,allPoly[i],DeltaG[i]) for i in range(m)])
+    M.constraint(alpha == localizingConjugate(r,r,problem.n,[1],LambdaG) - \
+                          localizingConjugate(r - rG,r,problem.n,lowerObjTemp,GammaG) - \
+                          sum([localizingConjugate(r-rAll[i],r,problem.n,allPoly[i],DeltaG[i]) for i in range(m)])
                 )
     
     for j in range(m2):
-        M.constraint(alpha == localizingConjugate(r,problem.n,[1],Lambda[j]) + \
-                              localizingConjugate(r,problem.n,lowerPolyHat[j],Gamma[j]) - \
-                              sum([localizingConjugate(r,problem.n,allPoly[i],Delta[j][i]) for i in range(m)])
+        M.constraint(alpha == localizingConjugate(r,r,problem.n,[1],Lambda[j]) + \
+                              localizingConjugate(r-rLower[j],r,problem.n,lowerPolyHat[j],Gamma[j]) - \
+                              sum([localizingConjugate(r-rAll[i],r,problem.n,allPoly[i],Delta[j][i]) for i in range(m)])
                     )
     
     M.constraint(mk.Expr.vstack(1,alpha[1:problem.n+1]), mk.Domain.inQCone())

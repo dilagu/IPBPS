@@ -1,0 +1,38 @@
+from bilevel import *
+import numpy as np
+
+def readQBMKPFile(instance):
+    f = open(f"instances/{instance}.prob", "r")
+    data = f.read().split("\n")
+
+    n1 = int(data[0].split()[0])
+    n2 = int(data[0].split()[1])
+
+    upperObj = [int(x) for x in data[2].split(" ")]
+    upperPoly = []
+    i = 3
+    while data[i] != "lower":
+        upperPoly.append([int(float(x)) for x in data[i].split(" ")])
+        i += 1
+
+    lowerObj = [int(x) for x in data[i+1].split(" ")]
+    lowerPoly = []
+    i += 2
+    while i < len(data)-1:
+        lowerPoly.append([int(float(x)) for x in data[i].split(" ")])
+        i += 1
+
+    return ProblemData(n1, n2, upperPoly, lowerPoly, upperObj, lowerObj)
+
+instance = "PET2"
+problem = readQBMKPFile(instance)
+
+for i in range(problem.n):
+	problem.lowerPoly.append([-5] + [1 if j == i else 0 for j in range(problem.n)]) # x <= 5
+	problem.lowerPoly.append([0] + [-1 if j == i else 0 for j in range(problem.n)]) # x >= 0
+
+print(problem.lowerObj)
+
+obj, sol, status = solve(problem)
+print(f"OPTIMAL OBJECTIVE VALUE IS {obj}")
+print(f"OPTIMAL SOLUTION IS {sol}")
