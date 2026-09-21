@@ -298,3 +298,57 @@ def diffPolyMon(n, p, alpha):
     for k in range(n):
         temp = diffPoly(n, temp, k, times=alpha[k])
     return temp
+
+def quadToPoly(A, b):
+    """
+    Convert conic quadratic constraint "Ax + b in L" into one or two polynomial constraints.
+
+    Parameters
+    ----------
+    A : list or numpy.matrix
+        matrix of coefficients of quadratic constraint
+    b : list or numpy.matrix
+        vector of constant terms of quadratic constraint
+
+    Returns
+    -------
+    list
+        list of polynomial constraints equivalent to quadratic constraint
+    """
+    
+    if type(A) is list:
+        A = np.matrix(A)
+        
+    if type(b) is list:
+        b = np.matrix([b]).T
+
+    if type(A) is not np.matrix or type(b) is not np.matrix:
+        print("error: invalid types")
+        return
+    
+    n = A.shape[1]
+    
+    Atop = A[0,:]
+    Abot = A[1:,:]
+
+    btop = b[0,:][0]
+    bbot = b[1:,:]
+
+    poly1 = [btop[0,0]] + list(np.array(Atop).reshape((-1,)))
+
+    bigtop = np.block([[btop, Atop]])
+    bigtop = bigtop.T @ bigtop
+
+    bigbot = np.block([[bbot, Abot]])
+    bigbot = bigbot.T @ bigbot
+
+    poly2 = [0]*s(2,n)
+    for i in rangeS(1,n):
+        for j in rangeS(1,n):
+            k = grlexinv(grlex(i,n) + grlex(j,n))
+            poly2[k] += (bigtop - bigbot)[i,j]
+
+    if (Atop == 0).all():
+        return [poly2]
+    else:
+        return [poly1,poly2]

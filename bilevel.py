@@ -42,6 +42,7 @@ def cplexAddPolyConstraint(model, n, p):
     p : list
         list of polynomial coefficients in grlex
     """
+    p = [float(x) for x in p]
     
     lin = [[i,p[1+i]] for i in range(n) if p[1+i] != 0 ]
     lin = [list(row) for row in zip(*lin)]
@@ -70,11 +71,36 @@ def cplexAddPolyConstraint(model, n, p):
         quad = [list(row) for row in zip(*quad)]
 
         if len(lin) > 0:
-            model.quadratic_constraints.add(rhs=-p[0], lin_expr=lin, quad_expr=quad, sense="L")
-        else: 
-            model.quadratic_constraints.add(rhs=-p[0], quad_expr=quad, sense="L")
+            model.quadratic_constraints.add(rhs=-p[0], lin_expr=lin, quad_expr=quad, sense="G")
+        else:
+            model.quadratic_constraints.add(rhs=-p[0], quad_expr=quad, sense="G")
     else:
-        model.linear_constraints.add(rhs=[-p[0]], lin_expr=[lin], senses="L")
+        model.linear_constraints.add(rhs=[-p[0]], lin_expr=[lin], senses="G")
+
+def mosekConeProductVar(model, cones, name):
+    """
+    Creates a mosek variable in a product of cones.
+
+    Parameters
+    ----------
+    model : mosek.fusion.Model
+        model to add the variable to
+    cones : list
+        list of cones (mosek.fusion.LinearDomain or mosek.fusion.ConeDomain)
+    name : str
+        variable name (i-th individual variable will be named name-i)
+
+    Returns
+    -------
+    mosek.fusion.Expression
+        vertical stack of all individual variables
+    """
+    variables = [model.variable(f"{name}-{i}", cone) for i,cone in enumerate(cones)]
+    var = mk.Expr.vstack(variables)
+    return var, variables
+
+def mosekQuadOrLinearDomain(dim):
+    return mk.Domain.greaterThan(0) if dim == 1 else mk.Domain.inQCone(dim)
 
 def solveLower(x, problem):
     """
@@ -98,7 +124,7 @@ def solveLower(x, problem):
     lower = cplex.Cplex()
     lower.objective.set_sense(lower.objective.sense.minimize)
     varnames = [f"x{i}" for i in range(problem.n1)] + [f"y{i}" for i in range(problem.n2)]
-    lower.variables.add(obj=problem.lowerObj[1:], types=["I"]*problem.n, names=varnames, lb=[-cplex.infinity]*problem.n)
+    lower.variables.add(obj=problem.lowerObj[1:1+problem.n], types=["I"]*problem.n, names=varnames, lb=[-cplex.infinity]*problem.n)
     lower.linear_constraints.add(lin_expr=[[[i],[1]] for i in range(problem.n1)], rhs=x, senses=["E"]*problem.n1)
 
     for p in problem.lowerPoly:
@@ -115,14 +141,139 @@ class ProblemData:
     Class to contain all problem data: number of upper and lower variables, upper and lower constraints, upper and lower objective functions.
     """
 
-    def __init__(self, n1, n2, upperPoly, lowerPoly, upperObj, lowerObj):
+    def __init__(self, n1, n2, upperObj, lowerObj):
         self.n1 = n1
         self.n2 = n2
         self.n = n1 + n2
-        self.upperPoly = upperPoly[:]
-        self.lowerPoly = lowerPoly[:]
+
+        self.upperLinearConstraints = []
+        self.lowerLinearConstraints = []
+
+        self.upperQuadConstraints = []
+        self.lowerQuadConstraints = []
+        
+        self.upperPoly = []
+        self.lowerPoly = []
+        
         self.upperObj = upperObj[:]
         self.lowerObj = lowerObj[:]
+
+    def addUpperPolyConstraint(self, cons):
+        if degree(cons, self.n) == 1:
+            self.upperLinearConstraints.append(cons)
+            self.upperPoly.append(cons)
+            return
+
+        A = np.matrix(np.zeros((self.n, self.n)))
+        A[np.triu_indices(self.n)] = cons[1+self.n:]
+        A = -0.5*(A + A.T)
+
+        eigvals, eigvec = np.linalg.eigh(A)
+        if np.any(eigvals) < 0:
+            print("ERROR: INVALID NON-CONCAVE POLYNOMIAL")
+            return
+        
+        B = np.trim_zeros(np.diag(eigvals**0.5) @ eigvec.T, axis=0)
+        b = np.matrix([cons[1:1+self.n]])
+
+        self.upperQuadConstraints.append({
+            "A": np.block([[0.5*b],[-0.5*b],[B]]),
+            "b": np.block([[0.5*(1+cons[0])], [0.5*(1-cons[0])]] + [[0]]*B.shape[0])
+        })
+        self.upperPoly.append(cons)
+        
+        
+    def addLowerPolyConstraint(self, cons):
+        if degree(cons, self.n) == 1:
+            self.lowerLinearConstraints.append(cons)
+            self.lowerPoly.append(cons)
+            return
+
+        A = np.matrix(np.zeros((self.n, self.n)))
+        A[np.triu_indices(self.n)] = cons[1+self.n:]
+        A = -0.5*(A + A.T)
+
+        eigvals, eigvec = np.linalg.eigh(A)
+        if np.any(eigvals) < 0:
+            print("ERROR: INVALID NON-CONCAVE POLYNOMIAL")
+            return
+        
+        B = np.trim_zeros(np.diag(eigvals**0.5) @ eigvec.T, axis=0)
+        b = np.matrix([cons[1:1+self.n]])
+
+        self.lowerQuadConstraints.append({
+            "A": np.block([[0.5*b],[-0.5*b],[B]]),
+            "b": np.block([[0.5*(1+cons[0])], [0.5*(1-cons[0])]] + [[0]]*B.shape[0])
+        })
+        self.lowerPoly.append(cons)
+    
+    def addUpperQuadConstraint(self, A, b):
+        if type(A) is list:
+            A = np.matrix(A)
+        
+        if type(b) is list:
+            b = np.matrix([b]).T
+        
+        self.upperQuadConstraints.append({"A": A, "b": b})
+        self.upperPoly += quadToPoly(A,b)
+    
+    def addLowerQuadConstraint(self, A, b):
+        if type(A) is list:
+            A = np.matrix(A)
+        
+        if type(b) is list:
+            b = np.matrix([b]).T
+            
+        self.lowerQuadConstraints.append({"A": A, "b": b})
+        self.lowerPoly += quadToPoly(A,b)
+
+    def coneDimension(self):
+        dim = len(self.upperLinearConstraints) + len(self.lowerLinearConstraints)
+        for cons in self.upperQuadConstraints + self.lowerQuadConstraints:
+            dim += cons["A"].shape[0]
+        return dim
+    
+    def getBigMatrix(self, block=False):
+        A = np.matrix(np.zeros((self.coneDimension(), self.n)))
+        b = np.matrix(np.zeros((self.coneDimension(), 1)))
+        for i,p in enumerate(self.upperLinearConstraints + self.lowerLinearConstraints):
+            A[i,:] = p[1:]
+            b[i,0] = p[0]
+
+        i = len(self.upperLinearConstraints + self.lowerLinearConstraints)
+        for cons in self.upperQuadConstraints + self.lowerQuadConstraints:
+            dim = cons["A"].shape[0]
+            A[i:i+dim,:] = cons["A"]
+            b[i:i+dim,0] = cons["b"]
+            i += dim
+            
+        return np.block([b,A]) if block else (A,b)
+
+    def getConeProduct(self):
+        return [mk.Domain.greaterThan(0,len(self.upperLinearConstraints + self.lowerLinearConstraints))] + \
+               [mk.Domain.inQCone(cons["A"].shape[0]) for cons in self.upperQuadConstraints + self.lowerQuadConstraints]
+
+    def getLowerObjConic(self, ub, block=False):
+        deg = degree(self.lowerObj, self.n)
+        if deg == 1:
+            A = -np.matrix([self.lowerObj[1:]])
+            b = np.matrix([[ub-self.lowerObj[0]]])
+            return np.block([b,A]) if block else (A,b)
+        
+        A = np.matrix(np.zeros((self.n+2, self.n)))
+        C = np.matrix(np.zeros((self.n, self.n)))
+        C[np.triu_indices(self.n)] = self.lowerObj[1+self.n:]
+        C = 0.5 * (C + C.T)
+
+        eigvals, eigvec = np.linalg.eigh(C)
+        B = np.trim_zeros(np.diag(eigvals**0.5) @ eigvec.T, axis=0)
+        d = np.matrix([self.lowerObj[1:1+self.n]])
+        c = self.lowerObj[0]
+
+        A = np.block([[-0.5*d], [0.5*d], [B]])
+        b = np.matrix([[0.5*(1+ub-c)], [0.5*(1-ub+c)]] + [[0]]*B.shape[0])
+        
+        return np.block([b,A]) if block else (A,b)
 
 def cutgen(r, xstar, problem, yhat, eps=0.5):
     """
@@ -155,18 +306,18 @@ def cutgen(r, xstar, problem, yhat, eps=0.5):
     allPoly = problem.upperPoly + problem.lowerPoly
 
     rAll = [ceil(degree(p, problem.n)/2) for p in allPoly]
-    rLower = [ceil(degree(p, problem.n)/2) for p in problem.lowerPoly]
 
-    rG = ceil(degree(problem.lowerObj, problem.n)/2)
+    lowerObjOpt = evalPoly(problem.n, problem.lowerObj, [0]*problem.n1 + yhat)
+    lowerObjCon = problem.getLowerObjConic(lowerObjOpt, block=True)
 
-    lowerObjTemp = problem.lowerObj[:]
-    lowerObjTemp[0] -= evalPoly(problem.n, lowerObjTemp, [0]*problem.n1 + yhat)
+    bigMat = problem.getBigMatrix(block=True)
 
     m1 = len(problem.upperPoly)
     m2 = len(problem.lowerPoly)
     m = m1 + m2
 
-    lowerPolyHat = []
+    linearPolyHat = []
+    quadPolyHat = []
     for j in range(m2):
         temp = [0]*len(problem.lowerPoly[j])
         for i in range(len(temp)):
@@ -177,41 +328,65 @@ def cutgen(r, xstar, problem, yhat, eps=0.5):
             p = diffPolyMon(problem.n, problem.lowerPoly[j], alpha)
             temp[i] = evalPoly(problem.n, p, [0]*problem.n1 + yhat) / exponentFactorial(alpha)
 
-        temp[0] -= eps
-        lowerPolyHat.append(temp)
+        temp[0] += eps
+
+        if degree(temp, problem.n) == 1:
+            linearPolyHat.append(temp[:1+problem.n])
+        else:
+            quadPolyHat.append(temp)
+    linearPolyN = len(linearPolyHat)
+    quadPolyN = len(quadPolyHat)
+
+    rLower = [ceil(degree(p, problem.n)/2) for p in quadPolyHat]
     
     M = mk.Model()
-    #M.setLogHandler(sys.stdout)
-    #M.setSolverParam("log", 10)
 
-    alpha = M.variable(s(2*r, problem.n), mk.Domain.unbounded())
+    alpha = M.variable(1+problem.n, mk.Domain.unbounded())
+    alphaLong = mk.Expr.vstack(alpha, mk.Expr.zeros(s(2*r, problem.n) - 1 - problem.n))
 
-    LambdaG = M.variable(f"LambdaG", mk.Domain.inPSDCone(s(r, problem.n)))
-    Lambda = [M.variable(f"Lambda{j}", mk.Domain.inPSDCone(s(r, problem.n))) for j in range(m2)]
+    lambdaG = M.variable("lambdaG", mk.Domain.greaterThan(0))
+    gammaG = M.variable("gammaG", mosekQuadOrLinearDomain(lowerObjCon.shape[0]))
+    deltaG, deltaG_ = mosekConeProductVar(M, problem.getConeProduct(), "deltaG")
+
+    lambdaa = None
+    Lambda = None
+
+    gamma = None
+    Gamma = None
+
+    delta, delta_ = None, None
+    Delta = None
     
-    GammaG = M.variable(f"GammaG", mk.Domain.inPSDCone(s(r-rG, problem.n)))
-    Gamma = [M.variable(f"Gamma{j}", mk.Domain.inPSDCone(s(r-rLower[j], problem.n))) for j in range(m2)]
+    if linearPolyN > 0:
+        lambdaa = [M.variable(f"lambda{j}", mk.Domain.greaterThan(0)) for j in range(linearPolyN)]
+        gamma = [M.variable(f"gamma{j}", mk.Domain.greaterThan(0)) for j in range(linearPolyN)]
+        delta, delta_ = [list(row) for row in zip(*[
+            mosekConeProductVar(M, problem.getConeProduct(), f"delta{j}") for j in range(linearPolyN)
+        ])]
 
-    DeltaG = [M.variable(f"DeltaG-{i}", mk.Domain.inPSDCone(s(r-rAll[i], problem.n))) for i in range(m)] 
-    Delta = [[ M.variable(f"Delta{j}-{i}", mk.Domain.inPSDCone(s(r-rAll[i], problem.n))) for i in range(m)] for j in range(m2)]
+        
+    if quadPolyN > 0:
+        Lambda = [M.variable(f"Lambda{j}", mk.Domain.inPSDCone(s(r, problem.n))) for j in range(quadPolyN)]
+        Gamma = [M.variable(f"Gamma{j}", mk.Domain.inPSDCone(s(r-rLower[j], problem.n))) for j in range(quadPolyN)]
+        Delta = [[ M.variable(f"Delta{j}-{i}", mk.Domain.inPSDCone(s(r-rAll[i], problem.n))) for i in range(m)] for j in range(quadPolyN)]
 
     zstar = u(xstar, 2*r)
-    M.objective(mk.ObjectiveSense.Minimize, mk.Expr.dot(alpha, zstar))
+    M.objective(mk.ObjectiveSense.Minimize, mk.Expr.dot(alphaLong, zstar))
+
+    one = np.zeros(1+problem.n)
+    one[0] = 1
+    M.constraint(alpha == one * lambdaG + bigMat.T @ deltaG + problem.getLowerObjConic(lowerObjOpt, block=True).T @ gammaG)
     
-    M.constraint(alpha == localizingConjugate(r,r,problem.n,[1],LambdaG) - \
-                          localizingConjugate(r - rG,r,problem.n,lowerObjTemp,GammaG) - \
-                          sum([localizingConjugate(r-rAll[i],r,problem.n,allPoly[i],DeltaG[i]) for i in range(m)])
-                )
-    
-    for j in range(m2):
-        M.constraint(alpha == localizingConjugate(r,r,problem.n,[1],Lambda[j]) + \
-                              localizingConjugate(r-rLower[j],r,problem.n,lowerPolyHat[j],Gamma[j]) - \
+    for j in range(quadPolyN):
+        M.constraint(alphaLong == localizingConjugate(r,r,problem.n,[1],Lambda[j]) - \
+                              localizingConjugate(r-rLower[j],r,problem.n,quadPolyHat[j],Gamma[j]) + \
                               sum([localizingConjugate(r-rAll[i],r,problem.n,allPoly[i],Delta[j][i]) for i in range(m)])
                     )
+
+    for j in range(linearPolyN):
+        M.constraint(alpha == one * lambdaa[j] + bigMat.T @ delta[j] - linearPolyHat[j] * gamma[j])
     
-    M.constraint(mk.Expr.vstack(1,alpha[1:problem.n+1]), mk.Domain.inQCone())
-    
-    M.constraint(alpha[problem.n+1:] == 0) # corte lineal
+    M.constraint(mk.Expr.vstack(1,alpha[1:]), mk.Domain.inQCone())
     
     M.solve()
 
@@ -219,7 +394,7 @@ def cutgen(r, xstar, problem, yhat, eps=0.5):
         #print(f"MOSEK Solution Status not optimal: {M.getPrimalSolutionStatus()}")
         return None, None, M.getPrimalSolutionStatus(), M.getProblemStatus()
 
-    return M.primalObjValue(), -alpha.level()[:problem.n+1], M.getPrimalSolutionStatus(), M.getProblemStatus()
+    return M.primalObjValue(), alpha.level(), M.getPrimalSolutionStatus(), M.getProblemStatus()
 
 class InfoBranchCallback(cplex.callbacks.BranchCallback):
     """
@@ -263,8 +438,8 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
                 isIntegral = False
                 break
 
-        if not isIntegral:
-            return
+        #if not isIntegral:
+        #    return
         
         branchingPoly = []
         branching = []
@@ -288,9 +463,9 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
         
         for i in range(self.problem.n):
             if i in lb.keys():
-                branchingPoly.append([lb[i]] + [-1 if j==i else 0 for j in range(self.problem.n)])
+                branchingPoly.append([-lb[i]] + [1 if j==i else 0 for j in range(self.problem.n)])
             if i in ub.keys():
-                branchingPoly.append([-ub[i]] + [1 if j==i else 0 for j in range(self.problem.n)])
+                branchingPoly.append([ub[i]] + [-1 if j==i else 0 for j in range(self.problem.n)])
         
         lowerObj = evalPoly(self.problem.n, self.problem.lowerObj, sol)
         lowerOptObj, lowerOptVals = solveLower(sol[:self.problem.n1], self.problem)
@@ -330,10 +505,11 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
             return
 
         print(f"FOUND CUT WITH DEPTH {cut[0]}.")
+        print(cut[1])
         print()
         
         cutPoly = list(cut[1])
-        self.add_local(constraint = [self.varnames, cutPoly[1:]], sense="L", rhs=-cutPoly[0])
+        self.add_local(constraint = [self.varnames, cutPoly[1:]], sense="G", rhs=-cutPoly[0])
 
         self.set_node_data({"cuts" : prevCuts + [cutPoly], "branching" : branching})
 
@@ -357,10 +533,18 @@ def solve(problem, cutTol=0.001, r=2, initialR=1):
     p.objective.set_sense(p.objective.sense.minimize)
     
     varnames = [f"x{i}" for i in range(problem.n1)] + [f"y{i}" for i in range(problem.n2)]
-    p.variables.add(obj=problem.upperObj[1:], types=["I"]*problem.n, names=varnames, lb=[-cplex.infinity]*problem.n)
+    p.variables.add(obj=problem.upperObj[1:problem.n+1], types=["I"]*problem.n, names=varnames, lb=[-cplex.infinity]*problem.n)
     
     cplexAddPolyConstraints(p, problem)
     p.parameters.mip.strategy.miqcpstrat.set(1)
+    p.parameters.mip.strategy.heuristicfreq.set(-1)
+    p.parameters.mip.strategy.presolvenode.set(-1)
+    p.parameters.preprocessing.presolve.set(0)
+    p.parameters.preprocessing.reduce.set(0)
+    p.parameters.preprocessing.reduce.set(0)
+    p.parameters.preprocessing.coeffreduce.set(0)
+    p.parameters.preprocessing.boundstrength.set(0)
+    p.parameters.preprocessing.aggregator.set(0)
 
     cut_cb = p.register_callback(CutGenCallback)
     cut_cb.problem = problem
@@ -370,7 +554,7 @@ def solve(problem, cutTol=0.001, r=2, initialR=1):
     cut_cb.initialR = initialR
     
     branch_cb = p.register_callback(InfoBranchCallback)
-
+    
     p.solve()
 
     if p.solution.get_status() == 101: # OPTIMAL
