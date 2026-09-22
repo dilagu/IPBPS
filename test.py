@@ -1,6 +1,9 @@
 from bilevel import *
 import numpy as np
 
+import sys
+import os
+
 def readQBMKPFile(instance):
     f = open(f"instances/{instance}.prob", "r")
     data = f.read().split("\n")
@@ -29,17 +32,23 @@ def readQBMKPFile(instance):
         problem.addLowerPolyConstraint(p)
     return problem
 
-instance = "PET2"
+if len(sys.argv) != 2:
+	print("WRONG USAGE. PROGRAM TAKES 1 ARGUMENT.")
+
+instance = sys.argv[1]
+if not os.path.isfile(f"instances/{instance}.prob"):
+	print(f"ERROR. COULDN'T FIND PROBLEM {instance}")
+
 problem = readQBMKPFile(instance)
 
 for i in range(problem.n1):
     problem.addUpperPolyConstraint([0] + [1 if i == j else 0 for j in range(problem.n)])
-    problem.addUpperPolyConstraint([5] + [-1 if i == j else 0 for j in range(problem.n)])
+    problem.addUpperPolyConstraint([3] + [-1 if i == j else 0 for j in range(problem.n)])
 
 for i in range(problem.n2):
     problem.addLowerPolyConstraint([0] + [1 if i+problem.n1 == j else 0 for j in range(problem.n)])
-    problem.addLowerPolyConstraint([5] + [-1 if i+problem.n1 == j else 0 for j in range(problem.n)])  
+    problem.addLowerPolyConstraint([3] + [-1 if i+problem.n1 == j else 0 for j in range(problem.n)])  
 
-obj, sol, status = solve(problem)
+obj, sol, status = solve(problem, verbosity=5)
 print(f"OPTIMAL OBJECTIVE VALUE IS {obj}")
 print(f"OPTIMAL SOLUTION IS {sol}")

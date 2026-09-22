@@ -5,7 +5,7 @@ Non-linear Integer Bilevel Programming Solver
 
 from poly import *
 import cplex
-from cplex.callbacks import Context, ContextType, CallbackInfo
+from cplex.callbacks import Context, ContextType, SolutionSource
 import numpy as np
 import mosek
 import mosek.fusion as mk
@@ -13,6 +13,15 @@ import mosek.fusion.pythonic
 from mosek.fusion import ProblemStatus, SolutionStatus
 
 import sys
+
+class VerboseLogger:
+    
+    def __init__(self, verbosity):
+        self.verbosity = verbosity
+
+    def __call__(self, verb, *args):
+        if self.verbosity >= verb:
+            print(*args)
 
 def cplexAddPolyConstraints(model, problem):
     """
@@ -125,7 +134,7 @@ def solveLower(x, problem):
     lower.objective.set_sense(lower.objective.sense.minimize)
     varnames = [f"x{i}" for i in range(problem.n1)] + [f"y{i}" for i in range(problem.n2)]
     lower.variables.add(obj=problem.lowerObj[1:1+problem.n], types=["I"]*problem.n, names=varnames, lb=[-cplex.infinity]*problem.n)
-    lower.linear_constraints.add(lin_expr=[[[i],[1]] for i in range(problem.n1)], rhs=x, senses=["E"]*problem.n1)
+    lower.linear_constraints.add(lin_expr=[[[i],[1]] for i in range(problem.n1)], rhs=[round(xx) for xx in x], senses=["E"]*problem.n1)
 
     for p in problem.lowerPoly:
         cplexAddPolyConstraint(lower, problem.n, p)
@@ -133,7 +142,11 @@ def solveLower(x, problem):
     lower.set_results_stream(None)
     lower.solve()
 
-    return lower.solution.get_objective_value(), lower.solution.get_values()[problem.n1:]
+    if lower.solution.get_status() == 101: # OPTIMAL
+        return lower.solution.get_objective_value(), lower.solution.get_values()[problem.n1:], lower.solution.get_status()
+    else:
+        return None, None, lower.solution.get_status()
+
     
 
 class ProblemData:
@@ -275,7 +288,7 @@ class ProblemData:
         
         return np.block([b,A]) if block else (A,b)
 
-def cutgen(r, xstar, problem, yhat, eps=0.5):
+def cutgen(r, xstar, problem, yhat, eps=0.5, verbosity=0):
     """
     Generate disjunctive cut to separate xstar from bilevel feasible region.
 
@@ -330,9 +343,10 @@ def cutgen(r, xstar, problem, yhat, eps=0.5):
 
         temp[0] += eps
 
-        if degree(temp, problem.n) == 1:
+        deg = degree(temp, problem.n)
+        if deg == 1:
             linearPolyHat.append(temp[:1+problem.n])
-        else:
+        elif deg > 1:
             quadPolyHat.append(temp)
     linearPolyN = len(linearPolyHat)
     quadPolyN = len(quadPolyHat)
@@ -340,6 +354,10 @@ def cutgen(r, xstar, problem, yhat, eps=0.5):
     rLower = [ceil(degree(p, problem.n)/2) for p in quadPolyHat]
     
     M = mk.Model()
+
+    if r >= 2 and verbosity >= 7:
+    	M.setLogHandler(sys.stdout)
+    	M.setSolverParam("log", 10)
 
     alpha = M.variable(1+problem.n, mk.Domain.unbounded())
     alphaLong = mk.Expr.vstack(alpha, mk.Expr.zeros(s(2*r, problem.n) - 1 - problem.n))
@@ -391,7 +409,6 @@ def cutgen(r, xstar, problem, yhat, eps=0.5):
     M.solve()
 
     if M.getPrimalSolutionStatus() != mk.SolutionStatus.Optimal:
-        #print(f"MOSEK Solution Status not optimal: {M.getPrimalSolutionStatus()}")
         return None, None, M.getPrimalSolutionStatus(), M.getProblemStatus()
 
     return M.primalObjValue(), alpha.level(), M.getPrimalSolutionStatus(), M.getProblemStatus()
@@ -410,6 +427,9 @@ class InfoBranchCallback(cplex.callbacks.BranchCallback):
         
         for i in range(self.get_num_branches()):
             objective_estimate, variables = self.get_branch(i)
+
+            self.log(10, f"BRANCHED WITH {variables}")
+            self.log(10)
             
             # Pack current node ID as parent ID into child node_data
             child_node_data = {
@@ -429,8 +449,12 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
     """
     
     def __call__(self):
+        if self.get_solution_source() != SolutionSource.node_solution:
+            return
+
         sol = self.get_values(self.varnames)
 
+        """
         isIntegral = True
         for x in sol:
             frac = 0.5 - abs((x%1) - 0.5)
@@ -438,9 +462,10 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
                 isIntegral = False
                 break
 
-        #if not isIntegral:
-        #    return
-        
+        if not isIntegral:
+            return
+        """
+
         branchingPoly = []
         branching = []
         if self.get_node_data():
@@ -468,7 +493,11 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
                 branchingPoly.append([ub[i]] + [-1 if j==i else 0 for j in range(self.problem.n)])
         
         lowerObj = evalPoly(self.problem.n, self.problem.lowerObj, sol)
-        lowerOptObj, lowerOptVals = solveLower(sol[:self.problem.n1], self.problem)
+        lowerOptObj, lowerOptVals, lowerStatus = solveLower(sol[:self.problem.n1], self.problem)
+
+        if lowerStatus != 101:
+            self.log(1, "ERROR ON LOWER PROBLEM")
+            sys.exit(1)
 
         if lowerObj - lowerOptObj < 0.001:
             return
@@ -477,14 +506,15 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
         prevCuts = []
         if self.get_node_data():
             prevCuts = self.get_node_data()["cuts"]
-        problem2.upperPoly = problem2.upperPoly + branchingPoly + prevCuts
+        for p in branchingPoly + prevCuts:
+            problem2.addUpperPolyConstraint(p)
 
         rr = self.initialR
         cut = None
         isEmpty = False
         while rr <= self.r:
-            print(f"GENERATING CUT OF ORDER {rr} WITH SOLUTION {sol} AND IMPROVING SOLUTION {lowerOptVals}.")
-            cut = cutgen(rr, sol, problem2, lowerOptVals)
+            self.log(6, f"GENERATING CUT OF ORDER {rr} WITH SOLUTION {sol} AND IMPROVING SOLUTION {lowerOptVals}.")
+            cut = cutgen(rr, sol, problem2, lowerOptVals, self.log.verbosity)
             if cut[3] == ProblemStatus.DualInfeasible:
                 isEmpty = True
                 break
@@ -494,26 +524,26 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
 
         if isEmpty:
             self.add_local(constraint = [[0], [0]], sense="G", rhs=1) # FATHOM. 0*x > 1
-            print("NODE IS INFEASIBLE. FATHOMING.")
-            print()
+            self.log(5, "NODE IS INFEASIBLE. FATHOMING.")
+            self.log(5)
             return
 
         if rr > self.r:
             self.add_local(constraint = [[0], [0]], sense="G", rhs=1) # FATHOM. 0*x > 1
-            print("CUT GEN FAILED. FATHOMING NODE")
-            print()
+            self.log(5, "CUT GEN FAILED. FATHOMING NODE")
+            self.log(5)
             return
 
-        print(f"FOUND CUT WITH DEPTH {cut[0]}.")
-        print(cut[1])
-        print()
+        self.log(5, f"FOUND CUT WITH DEPTH {cut[0]}.")
+        self.log(6, cut[1])
+        self.log(5)
         
         cutPoly = list(cut[1])
         self.add_local(constraint = [self.varnames, cutPoly[1:]], sense="G", rhs=-cutPoly[0])
 
         self.set_node_data({"cuts" : prevCuts + [cutPoly], "branching" : branching})
 
-def solve(problem, cutTol=0.001, r=2, initialR=1):
+def solve(problem, cutTol=0.001, r=2, initialR=1, verbosity=0):
     """
     Solve non-linear integer bilevel program.
 
@@ -528,6 +558,8 @@ def solve(problem, cutTol=0.001, r=2, initialR=1):
     initialR : int
         initial order of Putinar relaxation to try (1 by default)
     """
+
+    log = VerboseLogger(verbosity)
     
     p = cplex.Cplex()
     p.objective.set_sense(p.objective.sense.minimize)
@@ -552,9 +584,14 @@ def solve(problem, cutTol=0.001, r=2, initialR=1):
     cut_cb.cutTol = cutTol
     cut_cb.r = r
     cut_cb.initialR = initialR
+    cut_cb.log = log
     
     branch_cb = p.register_callback(InfoBranchCallback)
+    branch_cb.log = log
     
+    if verbosity < 1:
+        p.set_results_stream(None)
+
     p.solve()
 
     if p.solution.get_status() == 101: # OPTIMAL
