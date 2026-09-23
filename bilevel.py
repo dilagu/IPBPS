@@ -31,7 +31,7 @@ def cplexAddPolyConstraints(model, problem):
     ----------
     model : cplex.Cplex
         cplex model
-    problem : ProblemData
+    problem : GenericProblemData or SOCProblemData
         problem data
     """
     
@@ -119,7 +119,7 @@ def solveLower(x, problem):
     ----------
     x : list
         list of fixed x upper variables.
-    problem : ProblemData
+    problem : GenericProblemData or SOCProblemData
         problem data
 
     Returns
@@ -148,10 +148,32 @@ def solveLower(x, problem):
         return None, None, lower.solution.get_status()
 
     
-
-class ProblemData:
+class GenericProblemData:
     """
-    Class to contain all problem data: number of upper and lower variables, upper and lower constraints, upper and lower objective functions.
+    Class to contain all problem data for generic polynomial problems.
+    """
+
+    def __init__(self, n1, n2, upperObj, lowerObj):
+        self.n1 = n1
+        self.n2 = n2
+        self.n = n1 + n2
+
+        self.upperPoly = []
+        self.lowerPoly = []
+        
+        self.upperObj = upperObj[:]
+        self.lowerObj = lowerObj[:]
+
+    def addUpperPolyConstraint(self, cons):
+        self.upperPoly.append(cons)
+
+    def addLowerPolyConstraint(self, cons):
+        self.lowerPoly.append(cons)
+    
+
+class SOCProblemData:
+    """
+    Class to contain all problem data for Second-Order Cone problems.
     """
 
     def __init__(self, n1, n2, upperObj, lowerObj):
@@ -175,6 +197,9 @@ class ProblemData:
         if degree(cons, self.n) == 1:
             self.upperLinearConstraints.append(cons)
             self.upperPoly.append(cons)
+            return
+        if degree(cons, self.n) > 2:
+            print("ERROR: POLYNOMIAL DEGREE CAN'T BE HIGHER THAN 2")
             return
 
         A = np.matrix(np.zeros((self.n, self.n)))
@@ -200,6 +225,9 @@ class ProblemData:
         if degree(cons, self.n) == 1:
             self.lowerLinearConstraints.append(cons)
             self.lowerPoly.append(cons)
+            return
+        if degree(cons, self.n) > 2:
+            print("ERROR: POLYNOMIAL DEGREE CAN'T BE HIGHER THAN 2")
             return
 
         A = np.matrix(np.zeros((self.n, self.n)))
@@ -298,7 +326,7 @@ def cutgen(r, xstar, problem, yhat, eps=0.5, verbosity=0):
         order of Putinar relaxation
     xstar : list
         list of variable values to separate
-    problem : ProblemData
+    problem : GenericProblemData or SOCProblemData
         problem data
     yhat : list
         list of variable values of improving lower problem solution
@@ -316,6 +344,84 @@ def cutgen(r, xstar, problem, yhat, eps=0.5, verbosity=0):
     mosek.fusion.ProblemStatus
         cut generation program problem status
     """
+    if type(problem) is GenericProblemData:
+        return cutgen_generic(r, xstar, problem, yhat, eps, verbosity)
+    elif type(problem) is SOCProblemData:
+        return cutgen_soc(r, xstar, problem, yhat, eps, verbosity)
+
+def cutgen_generic(r, xstar, problem, yhat, eps=0.5, verbosity=0):
+    allPoly = problem.upperPoly + problem.lowerPoly
+
+    rAll = [ceil(degree(p, problem.n)/2) for p in allPoly]
+
+    lowerObjOpt = evalPoly(problem.n, problem.lowerObj, [0]*problem.n1 + yhat)
+    lowerObjCon = problem.getLowerObjConic(lowerObjOpt, block=True)
+
+    m1 = len(problem.upperPoly)
+    m2 = len(problem.lowerPoly)
+    m = m1 + m2
+
+    polyHat = []
+    for j in range(m2):
+        temp = [0]*len(problem.lowerPoly[j])
+        for i in range(len(temp)):
+            alpha = grlex(i,problem.n)
+            if (alpha[problem.n1:] > 0).any():
+                continue
+
+            p = diffPolyMon(problem.n, problem.lowerPoly[j], alpha)
+            temp[i] = evalPoly(problem.n, p, [0]*problem.n1 + yhat) / exponentFactorial(alpha)
+
+        temp[0] += eps
+
+        if degree(temp, problem.n) >= 1:
+            polyHat.append(temp)
+    polyN = len(linearHat)
+
+    rLower = [ceil(degree(p, problem.n)/2) for p in polyHat]
+    
+    M = mk.Model()
+
+    if r >= 2 and verbosity >= 7:
+    	M.setLogHandler(sys.stdout)
+    	M.setSolverParam("log", 10)
+
+    alpha = M.variable(1+problem.n, mk.Domain.unbounded())
+    alphaLong = mk.Expr.vstack(alpha, mk.Expr.zeros(s(2*r, problem.n) - 1 - problem.n))
+
+    LambdaG = M.variable("LambdaG", mk.Domain.inPSDCone(s(r, problem.n)))
+    Lambda = [M.variable(f"Lambda{j}", mk.Domain.inPSDCone(s(r, problem.n))) for j in range(polyN)]
+    
+    GammaG = M.variable("LambdaG", mk.Domain.inPSDCone(s(r-rG, problem.n)))
+    Gamma = [M.variable(f"Gamma{j}", mk.Domain.inPSDCone(s(r-rLower[j], problem.n))) for j in range(polyN)]
+    
+    DeltaG = [M.variable(f"DeltaG-{i}", mk.Domain.inPSDCone(s(r-rAll[i], problem.n))) for i in range(m)]
+    Delta = [[ M.variable(f"Delta{j}-{i}", mk.Domain.inPSDCone(s(r-rAll[i], problem.n))) for i in range(m)] for j in range(polyN)]
+
+    zstar = u(xstar, 2*r)
+    M.objective(mk.ObjectiveSense.Minimize, mk.Expr.dot(alphaLong, zstar))
+
+    M.constraint(alphaLong == localizingConjugate(r,r,problem.n,[1],LambdaG) - \
+                          localizingConjugate(r-rG,r,problem.n,polyHat[j],GammaG) + \
+                          sum([localizingConjugate(r-rAll[i],r,problem.n,allPoly[i],DeltaG[i]) for i in range(m)])
+                )
+    for j in range(polyN):
+        M.constraint(alphaLong == localizingConjugate(r,r,problem.n,[1],Lambda[j]) - \
+                              localizingConjugate(r-rLower[j],r,problem.n,polyHat[j],Gamma[j]) + \
+                              sum([localizingConjugate(r-rAll[i],r,problem.n,allPoly[i],Delta[j][i]) for i in range(m)])
+                    )
+
+    M.constraint(mk.Expr.vstack(1,alpha[1:]), mk.Domain.inQCone())
+    
+    M.solve()
+
+    if M.getPrimalSolutionStatus() != mk.SolutionStatus.Optimal:
+        return None, None, M.getPrimalSolutionStatus(), M.getProblemStatus()
+
+    return M.primalObjValue(), alpha.level(), M.getPrimalSolutionStatus(), M.getProblemStatus()
+
+
+def cutgen_soc(r, xstar, problem, yhat, eps=0.5, verbosity=0):
     allPoly = problem.upperPoly + problem.lowerPoly
 
     rAll = [ceil(degree(p, problem.n)/2) for p in allPoly]
@@ -419,25 +525,22 @@ class InfoBranchCallback(cplex.callbacks.BranchCallback):
     """
     
     def __call__(self):
-        # Current node ID becomes the parent ID for generated children
         current_node_id = self.get_node_ID()
         
-        # Retrieve parent history if it exists, or start fresh at root
-        parent_data = self.get_node_data() or {"cuts": [], "branching": []}
+        parent_data = self.get_node_data() or {"cuts": [], "branching": [], "wasFathomed": False}
         
         for i in range(self.get_num_branches()):
             objective_estimate, variables = self.get_branch(i)
 
-            self.log(10, f"BRANCHED WITH {variables}")
+            self.log(10, f"BRANCHED NODE {current_node_id} WITH {variables}")
             self.log(10)
             
-            # Pack current node ID as parent ID into child node_data
             child_node_data = {
                 "cuts": parent_data["cuts"],
-                "branching": parent_data["branching"] + variables
+                "branching": parent_data["branching"] + variables,
+                "wasFathomed": parent_data["wasFathomed"]
             }
             
-            # Create branch with explicit node_data attached
             self.make_branch(
                 objective_estimate, variables=variables,
                 node_data=child_node_data
@@ -465,6 +568,10 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
         if not isIntegral:
             return
         """
+
+        if self.get_node_data() and self.get_node_data()["wasFathomed"]:
+            self.log(0, "NODE WAS PREVIOUSLY FATHOMED")
+            return
 
         branchingPoly = []
         branching = []
@@ -500,12 +607,14 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
             sys.exit(1)
 
         if lowerObj - lowerOptObj < 0.001:
+            self.log(5, f"NODE {self.get_node_ID()} IS BILEVEL FEASIBLE")
             return
 
         problem2 = deepcopy(self.problem)
         prevCuts = []
         if self.get_node_data():
             prevCuts = self.get_node_data()["cuts"]
+
         for p in branchingPoly + prevCuts:
             problem2.addUpperPolyConstraint(p)
 
@@ -513,8 +622,8 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
         cut = None
         isEmpty = False
         while rr <= self.r:
-            self.log(6, f"GENERATING CUT OF ORDER {rr} WITH SOLUTION {sol} AND IMPROVING SOLUTION {lowerOptVals}.")
-            cut = cutgen(rr, sol, problem2, lowerOptVals, self.log.verbosity)
+            self.log(6, f"GENERATING CUT OF ORDER {rr} AT NODE {self.get_node_ID()} WITH SOLUTION {sol} AND IMPROVING SOLUTION {lowerOptVals}.")
+            cut = cutgen(rr, sol, problem2, lowerOptVals, verbosity=self.log.verbosity)
             if cut[3] == ProblemStatus.DualInfeasible:
                 isEmpty = True
                 break
@@ -525,12 +634,14 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
         if isEmpty:
             self.add_local(constraint = [[0], [0]], sense="G", rhs=1) # FATHOM. 0*x > 1
             self.log(5, "NODE IS INFEASIBLE. FATHOMING.")
+            self.set_node_data({"cuts" : prevCuts, "branching" : branching, "wasFathomed": True})
             self.log(5)
             return
 
         if rr > self.r:
             self.add_local(constraint = [[0], [0]], sense="G", rhs=1) # FATHOM. 0*x > 1
             self.log(5, "CUT GEN FAILED. FATHOMING NODE")
+            self.log(5, problem2.upperPoly, problem2.lowerPoly)
             self.log(5)
             return
 
@@ -541,7 +652,7 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
         cutPoly = list(cut[1])
         self.add_local(constraint = [self.varnames, cutPoly[1:]], sense="G", rhs=-cutPoly[0])
 
-        self.set_node_data({"cuts" : prevCuts + [cutPoly], "branching" : branching})
+        self.set_node_data({"cuts" : prevCuts + [cutPoly], "branching" : branching, "wasFathomed": False})
 
 def solve(problem, cutTol=0.001, r=2, initialR=1, verbosity=0):
     """
@@ -549,7 +660,7 @@ def solve(problem, cutTol=0.001, r=2, initialR=1, verbosity=0):
 
     Parameters
     ----------
-    problem : ProblemData
+    problem : GenericProblemData or SOCProblemData
         problem data
     cutTol : float
         minimal allowed cut depth. the cut generation program will try to find a higher order cut if cut depth is smaller. (0.001 by default)

@@ -25,30 +25,40 @@ def readQBMKPFile(instance):
         lowerPoly.append([int(float(x)) for x in data[i].split(" ")])
         i += 1
 
-    problem = ProblemData(n1, n2, upperObj, lowerObj)
+    problem = SOCProblemData(n1, n2, upperObj, lowerObj)
     for p in upperPoly:
         problem.addUpperPolyConstraint(p)
     for p in lowerPoly:
         problem.addLowerPolyConstraint(p)
     return problem
 
-if len(sys.argv) != 2:
-	print("WRONG USAGE. PROGRAM TAKES 1 ARGUMENT.")
+if len(sys.argv) not in [2, 4]:
+    print("WRONG USAGE. PROGRAM TAKES 1 or 3 ARGUMENTS.")
+    sys.exit(1)
 
 instance = sys.argv[1]
 if not os.path.isfile(f"instances/{instance}.prob"):
-	print(f"ERROR. COULDN'T FIND PROBLEM {instance}")
+    print(f"ERROR. COULDN'T FIND PROBLEM {instance}")
+    sys.exit(1)
 
 problem = readQBMKPFile(instance)
 
-for i in range(problem.n1):
-    problem.addUpperPolyConstraint([0] + [1 if i == j else 0 for j in range(problem.n)])
-    problem.addUpperPolyConstraint([3] + [-1 if i == j else 0 for j in range(problem.n)])
+if len(sys.argv) == 4:
+    try: 
+        lb = float(sys.argv[2])
+        ub = float(sys.argv[3])
+        for i in range(problem.n1):
+            problem.addUpperPolyConstraint([-lb] + [1 if i == j else 0 for j in range(problem.n)]) # x - lb >= 0
+            problem.addUpperPolyConstraint([ub] + [-1 if i == j else 0 for j in range(problem.n)]) # -x + ub >= 0
 
-for i in range(problem.n2):
-    problem.addLowerPolyConstraint([0] + [1 if i+problem.n1 == j else 0 for j in range(problem.n)])
-    problem.addLowerPolyConstraint([3] + [-1 if i+problem.n1 == j else 0 for j in range(problem.n)])  
+        for i in range(problem.n2):
+            problem.addLowerPolyConstraint([-lb] + [1 if i+problem.n1 == j else 0 for j in range(problem.n)])
+            problem.addLowerPolyConstraint([ub] + [-1 if i+problem.n1 == j else 0 for j in range(problem.n)])
+    except ValueError:
+        print("WRONG USAGE. SECOND AND THIRD ARGUMENTS MUST BE NUMBERS")
+        sys.exit(1)
 
-obj, sol, status = solve(problem, verbosity=5)
+obj, sol, status = solve(problem, verbosity=7)
+print(f"STATUS IS {status}")
 print(f"OPTIMAL OBJECTIVE VALUE IS {obj}")
 print(f"OPTIMAL SOLUTION IS {sol}")
