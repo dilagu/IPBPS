@@ -11,18 +11,18 @@ def readQBMKPFile(instance):
     n1 = int(data[0].split()[0])
     n2 = int(data[0].split()[1])
 
-    upperObj = [int(x) for x in data[2].split(" ")]
+    upperObj = [int(x) for x in data[2].split(" ") if x != ""]
     upperPoly = []
     i = 3
     while data[i] != "lower":
-        upperPoly.append([int(float(x)) for x in data[i].split(" ")])
+        upperPoly.append([int(float(x)) for x in data[i].split(" ") if x != ""])
         i += 1
 
-    lowerObj = [int(x) for x in data[i+1].split(" ")]
+    lowerObj = [int(x) for x in data[i+1].split(" ") if x != ""]
     lowerPoly = []
     i += 2
     while i < len(data)-1:
-        lowerPoly.append([int(float(x)) for x in data[i].split(" ")])
+        lowerPoly.append([int(float(x)) for x in data[i].split(" ") if x != ""])
         i += 1
 
     problem = SOCProblemData(n1, n2, upperObj, lowerObj)

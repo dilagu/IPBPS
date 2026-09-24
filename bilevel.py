@@ -103,6 +103,8 @@ def mosekConeProductVar(model, cones, name):
     -------
     mosek.fusion.Expression
         vertical stack of all individual variables
+    list
+        list of all individual variables
     """
     variables = [model.variable(f"{name}-{i}", cone) for i,cone in enumerate(cones)]
     var = mk.Expr.vstack(variables)
@@ -133,8 +135,46 @@ def solveLower(x, problem):
     lower = cplex.Cplex()
     lower.objective.set_sense(lower.objective.sense.minimize)
     varnames = [f"x{i}" for i in range(problem.n1)] + [f"y{i}" for i in range(problem.n2)]
-    lower.variables.add(obj=problem.lowerObj[1:1+problem.n], types=["I"]*problem.n, names=varnames, lb=[-cplex.infinity]*problem.n)
+    lower.variables.add(obj=[0]*problem.n, types=["I"]*problem.n, names=varnames, lb=[-cplex.infinity]*problem.n)
     lower.linear_constraints.add(lin_expr=[[[i],[1]] for i in range(problem.n1)], rhs=[round(xx) for xx in x], senses=["E"]*problem.n1)
+
+    lower.variables.add(obj=[1], types=["C"], names=["t"], lb=[-cplex.infinity])
+    
+    lin = [[i,-problem.lowerObj[1+i]] for i in range(problem.n) if problem.lowerObj[1+i] != 0] + [["t",1]]
+    lin = [list(row) for row in zip(*lin)]
+
+    if degree(problem.lowerObj,problem.n) > 1:
+        quad = []
+        for i in range(int(problem.n*(problem.n+1)/2)):
+            coef = -problem.lowerObj[1+problem.n+i]
+            if coef == 0:
+                continue
+            
+            exp = grlex(1+problem.n+i,problem.n)
+            var1 = 0
+            for j in range(problem.n):
+                if exp[j] > 0:
+                    var1 = j
+                    break
+            exp[var1] -= 1
+    
+            var2 = 0
+            for j in range(problem.n):
+                if exp[j] > 0:
+                    var2 = j
+                    break
+            quad.append([var1, var2, coef])
+        quad = [list(row) for row in zip(*quad)]
+
+        if len(lin) > 0:
+            lower.quadratic_constraints.add(rhs=problem.lowerObj[0], lin_expr=lin, quad_expr=quad, sense="G")
+        else:
+            lower.quadratic_constraints.add(rhs=problem.lowerObj[0], quad_expr=quad, sense="G")
+    else:
+        lower.linear_constraints.add(rhs=[problem.lowerObj[0]], lin_expr=[lin], senses="G")
+
+    
+    lower.quadratic_constraints.add()
 
     for p in problem.lowerPoly:
         cplexAddPolyConstraint(lower, problem.n, p)
@@ -142,8 +182,8 @@ def solveLower(x, problem):
     lower.set_results_stream(None)
     lower.solve()
 
-    if lower.solution.get_status() == 101: # OPTIMAL
-        return lower.solution.get_objective_value(), lower.solution.get_values()[problem.n1:], lower.solution.get_status()
+    if lower.solution.get_status() in [101, 102]: # OPTIMAL
+        return lower.solution.get_objective_value(), lower.solution.get_values()[problem.n1:problem.n], lower.solution.get_status()
     else:
         return None, None, lower.solution.get_status()
 
@@ -499,7 +539,7 @@ def cutgen_soc(r, xstar, problem, yhat, eps=0.5, verbosity=0):
 
     one = np.zeros(1+problem.n)
     one[0] = 1
-    M.constraint(alpha == one * lambdaG + bigMat.T @ deltaG + problem.getLowerObjConic(lowerObjOpt, block=True).T @ gammaG)
+    M.constraint(alpha == one * lambdaG + bigMat.T @ deltaG + problem.getLowerObjConic(lowerObjOpt + eps, block=True).T @ gammaG)
     
     for j in range(quadPolyN):
         M.constraint(alphaLong == localizingConjugate(r,r,problem.n,[1],Lambda[j]) - \
@@ -602,12 +642,12 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
         lowerObj = evalPoly(self.problem.n, self.problem.lowerObj, sol)
         lowerOptObj, lowerOptVals, lowerStatus = solveLower(sol[:self.problem.n1], self.problem)
 
-        if lowerStatus != 101:
-            self.log(1, "ERROR ON LOWER PROBLEM")
+        if lowerStatus not in [101, 102]:
+            self.log(1, f"ERROR {lowerStatus} ON LOWER PROBLEM")
             sys.exit(1)
 
         if lowerObj - lowerOptObj < 0.001:
-            self.log(5, f"NODE {self.get_node_ID()} IS BILEVEL FEASIBLE")
+            self.log(5, f"NODE {self.get_node_ID()} IS BILEVEL FEASIBLE WITH SOLUTION {sol}")
             return
 
         problem2 = deepcopy(self.problem)
