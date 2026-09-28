@@ -58,7 +58,7 @@ if len(sys.argv) == 4:
         print("WRONG USAGE. SECOND AND THIRD ARGUMENTS MUST BE NUMBERS")
         sys.exit(1)
 
-obj, sol, status = solve(problem, verbosity=7)
+obj, sol, status = solve(problem, verbosity=5)
 print(f"STATUS IS {status}")
 print(f"OPTIMAL OBJECTIVE VALUE IS {obj}")
 print(f"OPTIMAL SOLUTION IS {sol}")

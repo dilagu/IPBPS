@@ -590,6 +590,9 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
     """
     Constraint Callback to generate locally valid cuts at each bilevel-infeasible node.
     """
+
+    artificialIncumbentObj = None
+    artificialIncumbentSol = None
     
     def __call__(self):
         if self.get_solution_source() != SolutionSource.node_solution:
@@ -648,6 +651,27 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
 
         if lowerObj - lowerOptObj < 0.001:
             self.log(5, f"NODE {self.get_node_ID()} IS BILEVEL FEASIBLE WITH SOLUTION {sol}")
+            self.log(5)
+            return
+
+        artificialSol = sol[:self.problem.n1] + lowerOptVals
+        artificialObj = evalPoly(self.problem.n, self.problem.upperObj, artificialSol)
+        if not self.artificialIncumbentObj or artificialObj < self.artificialIncumbentObj:
+            isUpperFeasible = True
+            for p in self.problem.upperPoly:
+                if evalPoly(self.problem.n, p, artificialSol) < 0:
+                    isUpperFeasible = False
+                    break
+            if isUpperFeasible:
+                self.artificialIncumbentObj = artificialObj
+                self.artificialIncumbentSol = artificialSol
+                self.log(5, f"ARTIFICIAL INCUMBENT {artificialSol} FOUND AT NODE {self.get_node_ID()}")
+            
+                
+        if self.artificialIncumbentObj and self.get_objective_value() > self.artificialIncumbentObj:
+            self.add_local(constraint = [[0], [0]], sense="G", rhs=1) # FATHOM. 0*x > 1
+            self.log(5, f"NODE {self.get_node_ID()} FATHOMED BY ARTIFICIAL INCUMBENT")
+            self.log(5)
             return
 
         problem2 = deepcopy(self.problem)
@@ -746,6 +770,12 @@ def solve(problem, cutTol=0.001, r=2, initialR=1, verbosity=0):
     p.solve()
 
     if p.solution.get_status() == 101: # OPTIMAL
-        return p.solution.get_objective_value(), p.solution.get_values(), p.solution.get_status()
+        if not cut_cb.artificialIncumbentObj or p.solution.get_objective_value() < cut_cb.artificialIncumbentObj:
+            return p.solution.get_objective_value(), p.solution.get_values(), p.solution.get_status()
+        else:
+            return cut_cb.artificialIncumbentObj, cut_cb.artificialIncumbentSol, p.solution.get_status()
     else:
-        return None, None, p.solution.get_status()
+        if cut_cb.artificialIncumbentObj:
+            return cut_cb.artificialIncumbentObj, cut_cb.artificialIncumbentSol, p.solution.get_status()
+        else:
+            return None, None, p.solution.get_status()
