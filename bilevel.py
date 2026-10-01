@@ -598,7 +598,7 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
         if self.get_solution_source() != SolutionSource.node_solution:
             return
 
-        sol = self.get_values(self.varnames)
+        sol = [round(x) for x in self.get_values(self.varnames)]
 
         """
         isIntegral = True
@@ -646,11 +646,11 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
         lowerOptObj, lowerOptVals, lowerStatus = solveLower(sol[:self.problem.n1], self.problem)
 
         if lowerStatus not in [101, 102]:
-            self.log(1, f"ERROR {lowerStatus} ON LOWER PROBLEM")
+            self.log(1, f"ERROR {lowerStatus} ON LOWER PROBLEM.")
             sys.exit(1)
 
         if lowerObj - lowerOptObj < 0.001:
-            self.log(5, f"NODE {self.get_node_ID()} IS BILEVEL FEASIBLE WITH SOLUTION {sol}")
+            self.log(5, f"NODE {self.get_node_ID()} IS BILEVEL FEASIBLE WITH SOLUTION {sol}.")
             self.log(5)
             return
 
@@ -665,12 +665,12 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
             if isUpperFeasible:
                 self.artificialIncumbentObj = artificialObj
                 self.artificialIncumbentSol = artificialSol
-                self.log(5, f"ARTIFICIAL INCUMBENT {artificialSol} FOUND AT NODE {self.get_node_ID()}")
+                self.log(5, f"NODE {self.get_node_ID()} FOUND ARTIFICIAL INCUMBENT {artificialSol}.")
             
                 
         if self.artificialIncumbentObj and self.get_objective_value() > self.artificialIncumbentObj:
             self.add_local(constraint = [[0], [0]], sense="G", rhs=1) # FATHOM. 0*x > 1
-            self.log(5, f"NODE {self.get_node_ID()} FATHOMED BY ARTIFICIAL INCUMBENT")
+            self.log(5, f"NODE {self.get_node_ID()} FATHOMED BY ARTIFICIAL INCUMBENT.")
             self.log(5)
             return
 
@@ -686,7 +686,7 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
         cut = None
         isEmpty = False
         while rr <= self.r:
-            self.log(6, f"GENERATING CUT OF ORDER {rr} AT NODE {self.get_node_ID()} WITH SOLUTION {sol} AND IMPROVING SOLUTION {lowerOptVals}.")
+            self.log(6, f"NODE {self.get_node_ID()} GENERATING CUT OF ORDER {rr} WITH SOLUTION {sol} AND IMPROVING SOLUTION {lowerOptVals}.")
             cut = cutgen(rr, sol, problem2, lowerOptVals, verbosity=self.log.verbosity)
             if cut[3] == ProblemStatus.DualInfeasible:
                 isEmpty = True
@@ -697,19 +697,19 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
 
         if isEmpty:
             self.add_local(constraint = [[0], [0]], sense="G", rhs=1) # FATHOM. 0*x > 1
-            self.log(5, "NODE IS INFEASIBLE. FATHOMING.")
+            self.log(5, f"NODE {self.get_node_ID()} IS INFEASIBLE. FATHOMING.")
             self.set_node_data({"cuts" : prevCuts, "branching" : branching, "wasFathomed": True})
             self.log(5)
             return
 
         if rr > self.r:
             self.add_local(constraint = [[0], [0]], sense="G", rhs=1) # FATHOM. 0*x > 1
-            self.log(5, "CUT GEN FAILED. FATHOMING NODE")
+            self.log(5, f"NODE {self.get_node_ID()} FATHOMED BECAUSE CUT GEN FAILED.")
             self.log(5, problem2.upperPoly, problem2.lowerPoly)
             self.log(5)
             return
 
-        self.log(5, f"FOUND CUT WITH DEPTH {cut[0]}.")
+        self.log(5, f"NODE {self.get_node_ID()} FOUND CUT WITH DEPTH {cut[0]}.")
         self.log(6, cut[1])
         self.log(5)
         
