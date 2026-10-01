@@ -438,8 +438,7 @@ def cutgen_generic(r, xstar, problem, yhat, eps=0.5, verbosity=0):
     DeltaG = [M.variable(f"DeltaG-{i}", mk.Domain.inPSDCone(s(r-rAll[i], problem.n))) for i in range(m)]
     Delta = [[ M.variable(f"Delta{j}-{i}", mk.Domain.inPSDCone(s(r-rAll[i], problem.n))) for i in range(m)] for j in range(polyN)]
 
-    zstar = u(xstar, 2*r)
-    M.objective(mk.ObjectiveSense.Minimize, mk.Expr.dot(alphaLong, zstar))
+    M.objective(mk.ObjectiveSense.Minimize, mk.Expr.dot(alpha[1:], xstar) + alpha[0])
 
     M.constraint(alphaLong == localizingConjugate(r,r,problem.n,[1],LambdaG) - \
                           localizingConjugate(r-rG,r,problem.n,polyHat[j],GammaG) + \
@@ -528,14 +527,12 @@ def cutgen_soc(r, xstar, problem, yhat, eps=0.5, verbosity=0):
             mosekConeProductVar(M, problem.getConeProduct(), f"delta{j}") for j in range(linearPolyN)
         ])]
 
-        
     if quadPolyN > 0:
         Lambda = [M.variable(f"Lambda{j}", mk.Domain.inPSDCone(s(r, problem.n))) for j in range(quadPolyN)]
         Gamma = [M.variable(f"Gamma{j}", mk.Domain.inPSDCone(s(r-rLower[j], problem.n))) for j in range(quadPolyN)]
         Delta = [[ M.variable(f"Delta{j}-{i}", mk.Domain.inPSDCone(s(r-rAll[i], problem.n))) for i in range(m)] for j in range(quadPolyN)]
 
-    zstar = u(xstar, 2*r)
-    M.objective(mk.ObjectiveSense.Minimize, mk.Expr.dot(alphaLong, zstar))
+    M.objective(mk.ObjectiveSense.Minimize, mk.Expr.dot(alpha[1:], xstar) + alpha[0])
 
     one = np.zeros(1+problem.n)
     one[0] = 1
