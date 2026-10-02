@@ -477,7 +477,7 @@ def cutgen_soc(r, xstar, problem, yhat, eps=0.5, verbosity=0):
 
     rAll = [ceil(degree(p, problem.n)/2) for p in allPoly]
 
-    lowerObjOpt = evalPoly(problem.n, problem.lowerObj, [0]*problem.n1 + yhat)
+    lowerObjOpt = evalPoly(problem.n, problem.lowerObj, xstar[:problem.n1] + yhat)
     lowerObjCon = problem.getLowerObjConic(lowerObjOpt, block=True)
 
     bigMat = problem.getBigMatrix(block=True)
