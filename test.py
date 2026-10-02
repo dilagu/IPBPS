@@ -32,8 +32,8 @@ def readQBMKPFile(instance):
         problem.addLowerPolyConstraint(p)
     return problem
 
-if len(sys.argv) not in [2, 4]:
-    print("WRONG USAGE. PROGRAM TAKES 1 or 3 ARGUMENTS.")
+if len(sys.argv) not in [3, 5]:
+    print("WRONG USAGE. PROGRAM TAKES 2 or 4 ARGUMENTS.")
     sys.exit(1)
 
 instance = sys.argv[1]
@@ -43,10 +43,10 @@ if not os.path.isfile(f"instances/{instance}.prob"):
 
 problem = readQBMKPFile(instance)
 
-if len(sys.argv) == 4:
+if len(sys.argv) == 5:
     try: 
-        lb = float(sys.argv[2])
-        ub = float(sys.argv[3])
+        lb = float(sys.argv[3])
+        ub = float(sys.argv[4])
         for i in range(problem.n1):
             problem.addUpperPolyConstraint([-lb] + [1 if i == j else 0 for j in range(problem.n)]) # x - lb >= 0
             problem.addUpperPolyConstraint([ub] + [-1 if i == j else 0 for j in range(problem.n)]) # -x + ub >= 0
@@ -55,10 +55,10 @@ if len(sys.argv) == 4:
             problem.addLowerPolyConstraint([-lb] + [1 if i+problem.n1 == j else 0 for j in range(problem.n)])
             problem.addLowerPolyConstraint([ub] + [-1 if i+problem.n1 == j else 0 for j in range(problem.n)])
     except ValueError:
-        print("WRONG USAGE. SECOND AND THIRD ARGUMENTS MUST BE NUMBERS")
+        print("WRONG USAGE. THIRD AND FOURTH ARGUMENTS MUST BE NUMBERS")
         sys.exit(1)
 
-obj, sol, status = solve(problem, verbosity=5)
+obj, sol, status = solve(problem, verbosity=int(sys.argv[2]))
 print(f"STATUS IS {status}")
 print(f"OPTIMAL OBJECTIVE VALUE IS {obj}")
 print(f"OPTIMAL SOLUTION IS {sol}")

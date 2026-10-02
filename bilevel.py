@@ -16,12 +16,24 @@ import sys
 
 class VerboseLogger:
     
-    def __init__(self, verbosity):
+    def __init__(self, verbosity, fixed):
         self.verbosity = verbosity
+        self.setFixed(fixed)
 
     def __call__(self, verb, *args):
         if self.verbosity >= verb:
-            print(*args)
+            charlength = sum([len(str(arg)) for arg in args]) - len(args) + 1
+            pad = len(self.fixed) - charlength + 1
+            if pad > 0:
+                print(*args, " "*pad)
+            else:
+                print(*args)
+            print(self.fixed, end="\r", flush=True)
+
+    def setFixed(self, fixed):
+        self.fixed = fixed
+        print(fixed, end="\r", flush=True)
+            
 
 def cplexAddPolyConstraints(model, problem):
     """
@@ -649,6 +661,10 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
         if lowerObj - lowerOptObj < 0.001:
             self.log(5, f"NODE {self.get_node_ID()} IS BILEVEL FEASIBLE WITH SOLUTION {sol}.")
             self.log(5)
+
+            if self.incumbentOpt is None or self.get_objective_value() < self.incumbentOpt:
+                self.incumbentOpt = self.get_objective_value()
+                self.log.setFixed(f"## INCUMBENT AT SOLUTION {sol} WITH OBJECTIVE VALUE {self.incumbentOpt}")
             return
 
         artificialSol = sol[:self.problem.n1] + lowerOptVals
@@ -663,6 +679,11 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
                 self.artificialIncumbentObj = artificialObj
                 self.artificialIncumbentSol = artificialSol
                 self.log(5, f"NODE {self.get_node_ID()} FOUND ARTIFICIAL INCUMBENT {artificialSol}.")
+
+                if self.incumbentOpt is None or artificialObj < self.incumbentOpt:
+                    self.incumbentOpt = artificialObj
+                    self.log.setFixed(f"## (ARTIFICIAL) INCUMBENT AT SOLUTION {artificialSol} WITH OBJECTIVE VALUE {artificialObj}")
+                
             
                 
         if self.artificialIncumbentObj and self.get_objective_value() > self.artificialIncumbentObj:
@@ -731,7 +752,7 @@ def solve(problem, cutTol=0.001, r=2, initialR=1, verbosity=0):
         initial order of Putinar relaxation to try (1 by default)
     """
 
-    log = VerboseLogger(verbosity)
+    log = VerboseLogger(verbosity, "## NO INCUMBENT FOUND YET")
     
     p = cplex.Cplex()
     p.objective.set_sense(p.objective.sense.minimize)
@@ -757,6 +778,7 @@ def solve(problem, cutTol=0.001, r=2, initialR=1, verbosity=0):
     cut_cb.r = r
     cut_cb.initialR = initialR
     cut_cb.log = log
+    cut_cb.incumbentOpt = None
     
     branch_cb = p.register_callback(InfoBranchCallback)
     branch_cb.log = log
