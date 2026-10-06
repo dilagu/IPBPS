@@ -406,8 +406,7 @@ def cutgen_generic(r, xstar, problem, yhat, eps=0.5, verbosity=0):
 
     rAll = [ceil(degree(p, problem.n)/2) for p in allPoly]
 
-    lowerObjOpt = evalPoly(problem.n, problem.lowerObj, [0]*problem.n1 + yhat)
-    lowerObjCon = problem.getLowerObjConic(lowerObjOpt, block=True)
+    lowerObjOpt = evalPoly(problem.n, problem.lowerObj, xstar[:problem.n1] + yhat)
 
     m1 = len(problem.upperPoly)
     m2 = len(problem.lowerPoly)
@@ -428,8 +427,21 @@ def cutgen_generic(r, xstar, problem, yhat, eps=0.5, verbosity=0):
 
         if degree(temp, problem.n) >= 1:
             polyHat.append(temp)
-    polyN = len(linearHat)
+    polyN = len(polyHat)
 
+    lowerObjHat = [0]*len(problem.lowerObj)
+    for i in range(len(lowerObjHat)):
+        lowerObjHat[i] = -problem.lowerObj[i]
+        alpha = grlex(i, problem.n)
+        if (alpha[problem.n1:] > 0).any():
+            continue
+        
+        p = diffPolyMon(problem.n, problem.lowerObj, alpha)
+        lowerObjHat[i] += evalPoly(problem.n, p, [0]*problem.n1 + yhat) / exponentFactorial(alpha)
+    lowerObjHat[0] += eps
+    
+
+    rG = ceil(degree(problem.lowerObj, problem.n)/2)
     rLower = [ceil(degree(p, problem.n)/2) for p in polyHat]
     
     M = mk.Model()
@@ -444,7 +456,7 @@ def cutgen_generic(r, xstar, problem, yhat, eps=0.5, verbosity=0):
     LambdaG = M.variable("LambdaG", mk.Domain.inPSDCone(s(r, problem.n)))
     Lambda = [M.variable(f"Lambda{j}", mk.Domain.inPSDCone(s(r, problem.n))) for j in range(polyN)]
     
-    GammaG = M.variable("LambdaG", mk.Domain.inPSDCone(s(r-rG, problem.n)))
+    GammaG = M.variable("GammaG", mk.Domain.inPSDCone(s(r-rG, problem.n)))
     Gamma = [M.variable(f"Gamma{j}", mk.Domain.inPSDCone(s(r-rLower[j], problem.n))) for j in range(polyN)]
     
     DeltaG = [M.variable(f"DeltaG-{i}", mk.Domain.inPSDCone(s(r-rAll[i], problem.n))) for i in range(m)]
@@ -452,8 +464,8 @@ def cutgen_generic(r, xstar, problem, yhat, eps=0.5, verbosity=0):
 
     M.objective(mk.ObjectiveSense.Minimize, mk.Expr.dot(alpha[1:], xstar) + alpha[0])
 
-    M.constraint(alphaLong == localizingConjugate(r,r,problem.n,[1],LambdaG) - \
-                          localizingConjugate(r-rG,r,problem.n,polyHat[j],GammaG) + \
+    M.constraint(alphaLong == localizingConjugate(r,r,problem.n,[1],LambdaG) + \
+                          localizingConjugate(r-rG,r,problem.n,lowerObjHat,GammaG) + \
                           sum([localizingConjugate(r-rAll[i],r,problem.n,allPoly[i],DeltaG[i]) for i in range(m)])
                 )
     for j in range(polyN):

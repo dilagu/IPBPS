@@ -25,7 +25,7 @@ def readQBMKPFile(instance):
         lowerPoly.append([int(float(x)) for x in data[i].split(" ") if x != ""])
         i += 1
 
-    problem = SOCProblemData(n1, n2, upperObj, lowerObj)
+    problem = GenericProblemData(n1, n2, upperObj, lowerObj)
     for p in upperPoly:
         problem.addUpperPolyConstraint(p)
     for p in lowerPoly:
