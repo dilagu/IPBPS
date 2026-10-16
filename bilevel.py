@@ -16,23 +16,28 @@ import sys
 
 class VerboseLogger:
     
-    def __init__(self, verbosity, fixed):
+    def __init__(self, verbosity, fixed, doFixed=False):
         self.verbosity = verbosity
+        self.doFixed = doFixed
         self.setFixed(fixed)
 
     def __call__(self, verb, *args):
         if self.verbosity >= verb:
-            charlength = sum([len(str(arg)) for arg in args]) - len(args) + 1
-            pad = len(self.fixed) - charlength + 1
-            if pad > 0:
-                print(*args, " "*pad)
+            if self.doFixed:
+                charlength = sum([len(str(arg)) for arg in args]) - len(args) + 1
+                pad = len(self.fixed) - charlength + 1
+                if pad > 0:
+                    print(*args, " "*pad)
+                else:
+                    print(*args)
+                print(self.fixed, end="\r", flush=True)
             else:
                 print(*args)
-            print(self.fixed, end="\r", flush=True)
 
     def setFixed(self, fixed):
         self.fixed = fixed
-        print(fixed, end="\r", flush=True)
+        if self.doFixed:
+            print(fixed, end="\r", flush=True)
             
 
 def cplexAddPolyConstraints(model, problem):
@@ -676,6 +681,7 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
 
             if self.incumbentOpt is None or self.get_objective_value() < self.incumbentOpt:
                 self.incumbentOpt = self.get_objective_value()
+                self.incumbentSol = sol
                 self.log.setFixed(f"## INCUMBENT AT SOLUTION {sol} WITH OBJECTIVE VALUE {self.incumbentOpt}")
             return
 
@@ -694,6 +700,7 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
 
                 if self.incumbentOpt is None or artificialObj < self.incumbentOpt:
                     self.incumbentOpt = artificialObj
+                    self.incumbentSol = artificialSol
                     self.log.setFixed(f"## (ARTIFICIAL) INCUMBENT AT SOLUTION {artificialSol} WITH OBJECTIVE VALUE {artificialObj}")
                 
             
@@ -748,7 +755,7 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
 
         self.set_node_data({"cuts" : prevCuts + [cutPoly], "branching" : branching, "wasFathomed": False})
 
-def solve(problem, cutTol=0.001, r=2, initialR=1, verbosity=0):
+def solve(problem, cutTol=0.001, r=2, initialR=1, verbosity=0, fixedMessage=False):
     """
     Solve non-linear integer bilevel program.
 
@@ -764,7 +771,7 @@ def solve(problem, cutTol=0.001, r=2, initialR=1, verbosity=0):
         initial order of Putinar relaxation to try (1 by default)
     """
 
-    log = VerboseLogger(verbosity, "## NO INCUMBENT FOUND YET")
+    log = VerboseLogger(verbosity, "## NO INCUMBENT FOUND YET", fixedMessage)
     
     p = cplex.Cplex()
     p.objective.set_sense(p.objective.sense.minimize)
@@ -791,6 +798,7 @@ def solve(problem, cutTol=0.001, r=2, initialR=1, verbosity=0):
     cut_cb.initialR = initialR
     cut_cb.log = log
     cut_cb.incumbentOpt = None
+    cut_cb.incumbentSol = None
     
     branch_cb = p.register_callback(InfoBranchCallback)
     branch_cb.log = log
@@ -800,13 +808,7 @@ def solve(problem, cutTol=0.001, r=2, initialR=1, verbosity=0):
 
     p.solve()
 
-    if p.solution.get_status() == 101: # OPTIMAL
-        if not cut_cb.artificialIncumbentObj or p.solution.get_objective_value() < cut_cb.artificialIncumbentObj:
-            return p.solution.get_objective_value(), p.solution.get_values(), p.solution.get_status()
-        else:
-            return cut_cb.artificialIncumbentObj, cut_cb.artificialIncumbentSol, p.solution.get_status()
+    if cut_cb.incumbentOpt is not None: # OPTIMAL
+        return cut_cb.incumbentOpt, cut_cb.incumbentSol, p.solution.get_status()
     else:
-        if cut_cb.artificialIncumbentObj:
-            return cut_cb.artificialIncumbentObj, cut_cb.artificialIncumbentSol, p.solution.get_status()
-        else:
-            return None, None, p.solution.get_status()
+        return None, None, p.solution.get_status()

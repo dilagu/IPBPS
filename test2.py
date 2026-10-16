@@ -6,7 +6,7 @@ import os
 
 import time
 
-def readQBMKPFile(instance):
+def readQBMKPFile(instance, hybrid=True):
     f = open(f"instances/{instance}.prob", "r")
     data = f.read().split("\n")
 
@@ -27,7 +27,11 @@ def readQBMKPFile(instance):
         lowerPoly.append([int(float(x)) for x in data[i].split(" ") if x != ""])
         i += 1
 
-    problem = GenericProblemData(n1, n2, upperObj, lowerObj)
+    if hybrid:
+        problem = SOCProblemData(n1, n2, upperObj, lowerObj)
+    else:
+        problem = GenericProblemData(n1, n2, upperObj, lowerObj)
+
     for p in upperPoly:
         problem.addUpperPolyConstraint(p)
     for p in lowerPoly:
@@ -36,28 +40,52 @@ def readQBMKPFile(instance):
 
 
 queue = [
-    ["PET2", 0, 2],
-    ["PET2", 0, 3],
-    ["PET3", 0, 1],
-    ["PET3", 0, 2]
+    [f"manynonconvex3", 0, 1, True],
+    [f"manynonconvex3", 0, 1, False],
+    [f"manynonconvex4", 0, 1, True],
+    [f"manynonconvex4", 0, 1, False],
+    [f"manynonconvex5", None, None, True],
+    [f"manynonconvex5", None, None, False],
+    [f"manynonconvex5", 0, 1, True],
+    [f"manynonconvex5", 0, 1, False],
+    [f"manynonconvex6", None, None, True],
+    [f"manynonconvex6", None, None, False],
+    [f"manynonconvex6", 0, 1, True],
+    [f"manynonconvex6", 0, 1, False],
+    [f"manynonconvex7", None, None, True],
+    [f"manynonconvex7", None, None, False],
+    [f"manynonconvex7", 0, 1, True],
+    [f"manynonconvex7", 0, 1, False],
+    [f"manynonconvex8", None, None, True],
+    [f"manynonconvex8", None, None, False],
+    [f"manynonconvex8", 0, 1, True],
+    [f"manynonconvex8", 0, 1, False],
+    [f"manynonconvex9", None, None, True],
+    [f"manynonconvex9", None, None, False],
+    [f"manynonconvex9", 0, 1, True],
+    [f"manynonconvex9", 0, 1, False],
 ]
 
-f = open("runresults.txt", "w")
+f = open("runresults3.txt", "w")
 
-for instance, lb, ub in queue:
-    problem = readQBMKPFile(instance)
+for instance, lb, ub, hybrid in queue:
+    problem = readQBMKPFile(instance, hybrid)
     
     for i in range(problem.n1):
-        problem.addUpperPolyConstraint([-lb] + [1 if i == j else 0 for j in range(problem.n)]) # x - lb >= 0
-        problem.addUpperPolyConstraint([ub] + [-1 if i == j else 0 for j in range(problem.n)]) # -x + ub >= 0
+        if lb is not None:
+            problem.addUpperPolyConstraint([-lb] + [1 if i == j else 0 for j in range(problem.n)]) # x - lb >= 0
+        if ub is not None:
+            problem.addUpperPolyConstraint([ub] + [-1 if i == j else 0 for j in range(problem.n)]) # -x + ub >= 0
 
     for i in range(problem.n2):
-        problem.addLowerPolyConstraint([-lb] + [1 if i+problem.n1 == j else 0 for j in range(problem.n)])
-        problem.addLowerPolyConstraint([ub] + [-1 if i+problem.n1 == j else 0 for j in range(problem.n)])
+        if lb is not None:
+            problem.addLowerPolyConstraint([-lb] + [1 if i+problem.n1 == j else 0 for j in range(problem.n)])
+        if ub is not None:
+            problem.addLowerPolyConstraint([ub] + [-1 if i+problem.n1 == j else 0 for j in range(problem.n)])
     
     print(f"STARTING INSTANCE {instance}")
     timer = -time.time()
-    obj, sol, status = solve(problem, verbosity=7)
+    obj, sol, status = solve(problem, verbosity=7, fixedMessage=True)
     timer += time.time()
 
     print(f"STATUS IS {status}")
@@ -65,12 +93,13 @@ for instance, lb, ub in queue:
     print(f"OPTIMAL SOLUTION IS {sol}")
     print(f"SOLVER TIME IS {timer}s")
     print()
-    
+
     f.write(f"## RESULTS FOR INSTANCE {instance} ##\n")
     f.write(f"STATUS IS {status}\n")
     f.write(f"OPTIMAL OBJECTIVE VALUE IS {obj}\n")
     f.write(f"OPTIMAL SOLUTION IS {sol}\n")
     f.write(f"SOLVER TIME IS {timer}s\n\n")
 
-f.close()    
-    
+    f.flush()
+
+f.close()

@@ -25,7 +25,7 @@ def readQBMKPFile(instance):
         lowerPoly.append([int(float(x)) for x in data[i].split(" ") if x != ""])
         i += 1
 
-    problem = GenericProblemData(n1, n2, upperObj, lowerObj)
+    problem = SOCProblemData(n1, n2, upperObj, lowerObj)
     for p in upperPoly:
         problem.addUpperPolyConstraint(p)
     for p in lowerPoly:
@@ -58,7 +58,7 @@ if len(sys.argv) == 5:
         print("WRONG USAGE. THIRD AND FOURTH ARGUMENTS MUST BE NUMBERS")
         sys.exit(1)
 
-obj, sol, status = solve(problem, verbosity=int(sys.argv[2]))
+obj, sol, status = solve(problem, verbosity=int(sys.argv[2]), fixedMessage=True)
 print(f"STATUS IS {status}")
 print(f"OPTIMAL OBJECTIVE VALUE IS {obj}")
 print(f"OPTIMAL SOLUTION IS {sol}")
