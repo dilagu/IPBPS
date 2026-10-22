@@ -21,7 +21,7 @@ def readQBMKPFile(instance):
     lowerObj = [int(x) for x in data[i+1].split(" ") if x != ""]
     lowerPoly = []
     i += 2
-    while i < len(data)-1:
+    while data[i] != "end":
         lowerPoly.append([int(float(x)) for x in data[i].split(" ") if x != ""])
         i += 1
 
