@@ -6,7 +6,7 @@ Moment theory polynomial utilities
 import numpy as np
 from math import comb, floor, ceil, factorial
 from copy import deepcopy
-from mosek.fusion import Expr
+from mosek.fusion import Expr, Matrix
 
 def s(d,n):
     return comb(int(n)+int(d),int(n))
@@ -166,6 +166,31 @@ def localizingMatrixComponent(d, n, gamma, f):
 
     return mat
 
+_map_cache = {}
+def localizingMap(d, r, n, f):
+    key = (d, r, n, tuple(f))
+    if key in _map_cache:
+        return _map_cache[key]
+    
+    k = s(d, n)
+    N = s(2*r, n)
+    
+    subi = []
+    subj = []
+    val = []
+    
+    for i in range(N):
+        A = np.asarray(localizingMatrixComponent(d, n, grlex(i, n), f))
+        rr, cc = np.nonzero(A)
+        
+        subi.extend([i]*len(rr))
+        subj.extend((rr*k + cc).tolist())
+        val.extend(A[rr, cc].tolist())
+    
+    Amat = Matrix.sparse(N, k*k, subi, subj, val)
+    _map_cache[key] = Amat
+    return Amat
+
 def localizingConjugate(d, r, n, f, X):
     """
     Conjugate to r-th localizing matrix of polynomial f evaluated at matrix X.
@@ -189,7 +214,10 @@ def localizingConjugate(d, r, n, f, X):
         conjugate evaluated at X
     """
     
-    return Expr.vstack([Expr.dot(localizingMatrixComponent(d, n, grlex(i,n), f), X) for i in rangeS(2*r,n)])
+    #return Expr.vstack([Expr.dot(localizingMatrixComponent(d, n, grlex(i,n), f), X) for i in rangeS(2*r,n)])
+    
+    k = s(d,n)
+    return Expr.mul(localizingMap(d, r, n, f), X.reshape(k*k))
 
 def u(x, d):
     """

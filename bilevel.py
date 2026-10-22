@@ -449,44 +449,43 @@ def cutgen_generic(r, xstar, problem, yhat, eps=0.5, verbosity=0):
     rG = ceil(degree(problem.lowerObj, problem.n)/2)
     rLower = [ceil(degree(p, problem.n)/2) for p in polyHat]
     
-    M = mk.Model()
+    with mk.Model() as M:
+        if r >= 2 and verbosity >= 7:
+    	    M.setLogHandler(sys.stdout)
+    	    M.setSolverParam("log", 10)
 
-    if r >= 2 and verbosity >= 7:
-    	M.setLogHandler(sys.stdout)
-    	M.setSolverParam("log", 10)
+        alpha = M.variable(1+problem.n, mk.Domain.unbounded())
+        alphaLong = mk.Expr.vstack(alpha, mk.Expr.zeros(s(2*r, problem.n) - 1 - problem.n))
 
-    alpha = M.variable(1+problem.n, mk.Domain.unbounded())
-    alphaLong = mk.Expr.vstack(alpha, mk.Expr.zeros(s(2*r, problem.n) - 1 - problem.n))
-
-    LambdaG = M.variable("LambdaG", mk.Domain.inPSDCone(s(r, problem.n)))
-    Lambda = [M.variable(f"Lambda{j}", mk.Domain.inPSDCone(s(r, problem.n))) for j in range(polyN)]
+        LambdaG = M.variable("LambdaG", mk.Domain.inPSDCone(s(r, problem.n)))
+        Lambda = [M.variable(f"Lambda{j}", mk.Domain.inPSDCone(s(r, problem.n))) for j in range(polyN)]
     
-    GammaG = M.variable("GammaG", mk.Domain.inPSDCone(s(r-rG, problem.n)))
-    Gamma = [M.variable(f"Gamma{j}", mk.Domain.inPSDCone(s(r-rLower[j], problem.n))) for j in range(polyN)]
+        GammaG = M.variable("GammaG", mk.Domain.inPSDCone(s(r-rG, problem.n)))
+        Gamma = [M.variable(f"Gamma{j}", mk.Domain.inPSDCone(s(r-rLower[j], problem.n))) for j in range(polyN)]
     
-    DeltaG = [M.variable(f"DeltaG-{i}", mk.Domain.inPSDCone(s(r-rAll[i], problem.n))) for i in range(m)]
-    Delta = [[ M.variable(f"Delta{j}-{i}", mk.Domain.inPSDCone(s(r-rAll[i], problem.n))) for i in range(m)] for j in range(polyN)]
+        DeltaG = [M.variable(f"DeltaG-{i}", mk.Domain.inPSDCone(s(r-rAll[i], problem.n))) for i in range(m)]
+        Delta = [[ M.variable(f"Delta{j}-{i}", mk.Domain.inPSDCone(s(r-rAll[i], problem.n))) for i in range(m)] for j in range(polyN)]
 
-    M.objective(mk.ObjectiveSense.Minimize, mk.Expr.dot(alpha[1:], xstar) + alpha[0])
+        M.objective(mk.ObjectiveSense.Minimize, mk.Expr.dot(alpha[1:], xstar) + alpha[0])
 
-    M.constraint(alphaLong == localizingConjugate(r,r,problem.n,[1],LambdaG) + \
-                          localizingConjugate(r-rG,r,problem.n,lowerObjHat,GammaG) + \
-                          sum([localizingConjugate(r-rAll[i],r,problem.n,allPoly[i],DeltaG[i]) for i in range(m)])
-                )
-    for j in range(polyN):
-        M.constraint(alphaLong == localizingConjugate(r,r,problem.n,[1],Lambda[j]) - \
-                              localizingConjugate(r-rLower[j],r,problem.n,polyHat[j],Gamma[j]) + \
-                              sum([localizingConjugate(r-rAll[i],r,problem.n,allPoly[i],Delta[j][i]) for i in range(m)])
-                    )
+        M.constraint(alphaLong == localizingConjugate(r,r,problem.n,[1],LambdaG) + \
+            localizingConjugate(r-rG,r,problem.n,lowerObjHat,GammaG) + \
+            sum([localizingConjugate(r-rAll[i],r,problem.n,allPoly[i],DeltaG[i]) for i in range(m)])
+        )
+        for j in range(polyN):
+            M.constraint(alphaLong == localizingConjugate(r,r,problem.n,[1],Lambda[j]) - \
+                localizingConjugate(r-rLower[j],r,problem.n,polyHat[j],Gamma[j]) + \
+                sum([localizingConjugate(r-rAll[i],r,problem.n,allPoly[i],Delta[j][i]) for i in range(m)])
+            )
 
-    M.constraint(mk.Expr.vstack(1,alpha[1:]), mk.Domain.inQCone())
+        M.constraint(mk.Expr.vstack(1,alpha[1:]), mk.Domain.inQCone())
     
-    M.solve()
+        M.solve()
 
-    if M.getPrimalSolutionStatus() != mk.SolutionStatus.Optimal:
-        return None, None, M.getPrimalSolutionStatus(), M.getProblemStatus()
+        if M.getPrimalSolutionStatus() != mk.SolutionStatus.Optimal:
+           return None, None, M.getPrimalSolutionStatus(), M.getProblemStatus()
 
-    return M.primalObjValue(), alpha.level(), M.getPrimalSolutionStatus(), M.getProblemStatus()
+        return M.primalObjValue(), alpha.level(), M.getPrimalSolutionStatus(), M.getProblemStatus()
 
 
 def cutgen_soc(r, xstar, problem, yhat, eps=0.5, verbosity=0):
@@ -527,63 +526,62 @@ def cutgen_soc(r, xstar, problem, yhat, eps=0.5, verbosity=0):
 
     rLower = [ceil(degree(p, problem.n)/2) for p in quadPolyHat]
     
-    M = mk.Model()
+    with mk.Model() as M:
+        if r >= 2 and verbosity >= 7:
+        	M.setLogHandler(sys.stdout)
+        	M.setSolverParam("log", 10)
 
-    if r >= 2 and verbosity >= 7:
-    	M.setLogHandler(sys.stdout)
-    	M.setSolverParam("log", 10)
+        alpha = M.variable(1+problem.n, mk.Domain.unbounded())
+        alphaLong = mk.Expr.vstack(alpha, mk.Expr.zeros(s(2*r, problem.n) - 1 - problem.n))
 
-    alpha = M.variable(1+problem.n, mk.Domain.unbounded())
-    alphaLong = mk.Expr.vstack(alpha, mk.Expr.zeros(s(2*r, problem.n) - 1 - problem.n))
+        lambdaG = M.variable("lambdaG", mk.Domain.greaterThan(0))
+        gammaG = M.variable("gammaG", mosekQuadOrLinearDomain(lowerObjCon.shape[0]))
+        deltaG, deltaG_ = mosekConeProductVar(M, problem.getConeProduct(), "deltaG")
 
-    lambdaG = M.variable("lambdaG", mk.Domain.greaterThan(0))
-    gammaG = M.variable("gammaG", mosekQuadOrLinearDomain(lowerObjCon.shape[0]))
-    deltaG, deltaG_ = mosekConeProductVar(M, problem.getConeProduct(), "deltaG")
+        lambdaa = None
+        Lambda = None
 
-    lambdaa = None
-    Lambda = None
+        gamma = None
+        Gamma = None
 
-    gamma = None
-    Gamma = None
-
-    delta, delta_ = None, None
-    Delta = None
+        delta, delta_ = None, None
+        Delta = None
     
-    if linearPolyN > 0:
-        lambdaa = [M.variable(f"lambda{j}", mk.Domain.greaterThan(0)) for j in range(linearPolyN)]
-        gamma = [M.variable(f"gamma{j}", mk.Domain.greaterThan(0)) for j in range(linearPolyN)]
-        delta, delta_ = [list(row) for row in zip(*[
-            mosekConeProductVar(M, problem.getConeProduct(), f"delta{j}") for j in range(linearPolyN)
-        ])]
-
-    if quadPolyN > 0:
-        Lambda = [M.variable(f"Lambda{j}", mk.Domain.inPSDCone(s(r, problem.n))) for j in range(quadPolyN)]
-        Gamma = [M.variable(f"Gamma{j}", mk.Domain.inPSDCone(s(r-rLower[j], problem.n))) for j in range(quadPolyN)]
-        Delta = [[ M.variable(f"Delta{j}-{i}", mk.Domain.inPSDCone(s(r-rAll[i], problem.n))) for i in range(m)] for j in range(quadPolyN)]
-
-    M.objective(mk.ObjectiveSense.Minimize, mk.Expr.dot(alpha[1:], xstar) + alpha[0])
-
-    one = np.zeros(1+problem.n)
-    one[0] = 1
-    M.constraint(alpha == one * lambdaG + bigMat.T @ deltaG + problem.getLowerObjConic(lowerObjOpt + eps, block=True).T @ gammaG)
+        if linearPolyN > 0:
+            lambdaa = [M.variable(f"lambda{j}", mk.Domain.greaterThan(0)) for j in range(linearPolyN)]
+            gamma = [M.variable(f"gamma{j}", mk.Domain.greaterThan(0)) for j in range(linearPolyN)]
+            delta, delta_ = [list(row) for row in zip(*[
+                mosekConeProductVar(M, problem.getConeProduct(), f"delta{j}") for j in range(linearPolyN)
+            ])]
     
-    for j in range(quadPolyN):
-        M.constraint(alphaLong == localizingConjugate(r,r,problem.n,[1],Lambda[j]) - \
-                              localizingConjugate(r-rLower[j],r,problem.n,quadPolyHat[j],Gamma[j]) + \
-                              sum([localizingConjugate(r-rAll[i],r,problem.n,allPoly[i],Delta[j][i]) for i in range(m)])
-                    )
-
-    for j in range(linearPolyN):
-        M.constraint(alpha == one * lambdaa[j] + bigMat.T @ delta[j] - linearPolyHat[j] * gamma[j])
+        if quadPolyN > 0:
+            Lambda = [M.variable(f"Lambda{j}", mk.Domain.inPSDCone(s(r, problem.n))) for j in range(quadPolyN)]
+            Gamma = [M.variable(f"Gamma{j}", mk.Domain.inPSDCone(s(r-rLower[j], problem.n))) for j in range(quadPolyN)]
+            Delta = [[ M.variable(f"Delta{j}-{i}", mk.Domain.inPSDCone(s(r-rAll[i], problem.n))) for i in range(m)] for j in range(quadPolyN)]
     
-    M.constraint(mk.Expr.vstack(1,alpha[1:]), mk.Domain.inQCone())
+        M.objective(mk.ObjectiveSense.Minimize, mk.Expr.dot(alpha[1:], xstar) + alpha[0])
     
-    M.solve()
-
-    if M.getPrimalSolutionStatus() != mk.SolutionStatus.Optimal:
-        return None, None, M.getPrimalSolutionStatus(), M.getProblemStatus()
-
-    return M.primalObjValue(), alpha.level(), M.getPrimalSolutionStatus(), M.getProblemStatus()
+        one = np.zeros(1+problem.n)
+        one[0] = 1
+        M.constraint(alpha == one * lambdaG + bigMat.T @ deltaG + problem.getLowerObjConic(lowerObjOpt + eps, block=True).T @ gammaG)
+        
+        for j in range(quadPolyN):
+            M.constraint(alphaLong == localizingConjugate(r,r,problem.n,[1],Lambda[j]) - \
+                localizingConjugate(r-rLower[j],r,problem.n,quadPolyHat[j],Gamma[j]) + \
+                sum([localizingConjugate(r-rAll[i],r,problem.n,allPoly[i],Delta[j][i]) for i in range(m)])
+            )
+    
+        for j in range(linearPolyN):
+            M.constraint(alpha == one * lambdaa[j] + bigMat.T @ delta[j] - linearPolyHat[j] * gamma[j])
+        
+        M.constraint(mk.Expr.vstack(1,alpha[1:]), mk.Domain.inQCone())
+        
+        M.solve()
+    
+        if M.getPrimalSolutionStatus() != mk.SolutionStatus.Optimal:
+            return None, None, M.getPrimalSolutionStatus(), M.getProblemStatus()
+    
+        return M.primalObjValue(), alpha.level(), M.getPrimalSolutionStatus(), M.getProblemStatus()
 
 class InfoBranchCallback(cplex.callbacks.BranchCallback):
     """
