@@ -58,7 +58,9 @@ if len(sys.argv) == 5:
         print("WRONG USAGE. THIRD AND FOURTH ARGUMENTS MUST BE NUMBERS")
         sys.exit(1)
 
-obj, sol, status = solve(problem, verbosity=int(sys.argv[2]), fixedMessage=True)
-print(f"STATUS IS {status}")
-print(f"OPTIMAL OBJECTIVE VALUE IS {obj}")
-print(f"OPTIMAL SOLUTION IS {sol}")
+solData = solve(problem, verbosity=int(sys.argv[2]), fixedMessage=True)
+print(f"STATUS IS {solData["problemStatus"]}")
+print(f"OPTIMAL OBJECTIVE VALUE IS {solData["objectiveValue"]}")
+print(f"OPTIMAL SOLUTION IS {solData["solution"]}")
+print(f"SOLVE TIME IS {solData["time"]}s")
+print(f"VISITED {solData["nodes"]} NODES")

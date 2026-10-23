@@ -804,9 +804,24 @@ def solve(problem, cutTol=0.001, r=2, initialR=1, verbosity=0, fixedMessage=Fals
     if verbosity < 1:
         p.set_results_stream(None)
 
+    startTime = p.get_time()
     p.solve()
 
     if cut_cb.incumbentOpt is not None: # OPTIMAL
-        return cut_cb.incumbentOpt, cut_cb.incumbentSol, p.solution.get_status()
+        data = {
+            "objectiveValue" : cut_cb.incumbentOpt,
+            "solution" : cut_cb.incumbentSol,
+            "problemStatus" : p.solution.get_status(),
+            "nodes" : p.solution.progress.get_num_nodes_processed(),
+            "time" : p.get_time() - startTime
+        }
+        return data
     else:
-        return None, None, p.solution.get_status()
+        data = {
+            "objectiveValue" : None, 
+            "solution" : None,
+            "problemStatus" : p.solution.get_status(),
+            "nodes" : p.solution.progress.get_num_nodes_processed(),
+            "time" : p.get_time() - startTime
+        }
+        return data
