@@ -380,3 +380,48 @@ def quadToPoly(A, b):
         return [poly2]
     else:
         return [poly1,poly2]
+
+def fixVarPoly(n, p, fixed):
+    fixedInd = [i for i in range(n) if fixed[i] is not None]
+    fixedVals = [x if x is not None else 0 for x in fixed]
+    temp = [0]*len(p)
+    for i in range(len(temp)):
+        alpha = grlex(i,n)
+        if (alpha[fixedInd] > 0).any():
+            continue
+
+        diffed = diffPolyMon(n, p, alpha)
+        temp[i] = evalPoly(n, diffed, fixedVals) / exponentFactorial(alpha)
+
+    return temp
+
+def compactPoly(n, p, remove):
+    removeList = np.array([i in remove for i in range(n)])
+    nn = n-len(remove)
+    compacted = [0]*s(degree(p,n),nn)
+    for i in range(len(compacted)):
+        alpha = grlex(i,nn)
+        alphaBig = np.zeros(n)
+        alphaBig[~removeList] = alpha
+        compacted[i] = p[grlexinv(alphaBig)]
+    return compacted 
+
+def fixAndCompactPoly(n, p, fixed):
+    fixedPoly = fixVarPoly(n, p, fixed)
+    remove = [i for i in range(n) if fixed[i] is not None]
+    return compactPoly(n,fixedPoly,remove)
+
+def raisePoly(p, prevRemoved):
+    prevRemoved = np.array(prevRemoved)
+    if (prevRemoved == False).all():
+        return p
+
+    n = len([x for x in prevRemoved if x == False])
+    nn = len(prevRemoved)
+    raised = [0]*s(degree(p,n),nn)
+    for i in range(len(raised)):
+        alpha = grlex(i,nn)
+        if (alpha[prevRemoved] > 0).any():
+            continue
+        raised[i] = p[grlexinv(alpha[~prevRemoved])]
+    return raised

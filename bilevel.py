@@ -251,7 +251,7 @@ class SOCProblemData:
         self.lowerObj = lowerObj[:]
 
     def addUpperPolyConstraint(self, cons):
-        if degree(cons, self.n) == 1:
+        if degree(cons, self.n) <= 1:
             self.upperLinearConstraints.append(cons)
             self.upperPoly.append(cons)
             return
@@ -279,7 +279,7 @@ class SOCProblemData:
         
         
     def addLowerPolyConstraint(self, cons):
-        if degree(cons, self.n) == 1:
+        if degree(cons, self.n) <= 1:
             self.lowerLinearConstraints.append(cons)
             self.lowerPoly.append(cons)
             return
@@ -372,6 +372,55 @@ class SOCProblemData:
         b = np.matrix([[0.5*(1+ub-c)], [0.5*(1-ub+c)]] + [[0]]*B.shape[0])
         
         return np.block([b,A]) if block else (A,b)
+
+def fixAndCompactProblem(problem, fixed):
+    n1 = problem.n1 - len([x for x in fixed[:problem.n1] if x is not None])
+    n2 = problem.n2 - len([x for x in fixed[problem.n1:] if x is not None])
+
+    upperObj = fixAndCompactPoly(problem.n, problem.upperObj, fixed)
+    lowerObj = fixAndCompactPoly(problem.n, problem.lowerObj, fixed)
+
+    if type(problem) is GenericProblemData:
+        compacted = GenericProblemData(n1, n2, upperObj, lowerObj)
+        for p in problem.upperPoly:
+            pp = fixAndCompactPoly(problem.n, p, fixed)
+            if len(pp) > 1:
+                compacted.addUpperPolyConstraint(pp)
+        for p in problem.lowerPoly:
+            pp = fixAndCompactPoly(problem.n, p, fixed)
+            if len(pp) > 1:
+                compacted.addLowerPolyConstraint(pp)
+        
+        return compacted
+    elif type(problem) is SOCProblemData:
+        compacted = SOCProblemData(n1, n2, upperObj, lowerObj)
+
+        for p in problem.upperPoly:
+            pp = fixAndCompactPoly(problem.n, p, fixed)
+            if len(pp) > 1:
+                compacted.addUpperPolyConstraint(pp)
+        for p in problem.lowerPoly:
+            pp = fixAndCompactPoly(problem.n, p, fixed)
+            if len(pp) > 1:
+                compacted.addLowerPolyConstraint(pp)
+
+        for p in problem.upperQuadConstraints:
+            fixedList = np.array([x is not None for x in fixed])
+            fixedVals = np.array([x for x in fixed if x is not None])
+            A = p["A"][:,~fixedList]
+            
+            b = p["b"] + (p["A"][:,fixedList]@fixedVals).T
+            compacted.addUpperQuadConstraint(A, b)
+
+        for p in problem.lowerQuadConstraints:
+            fixedList = np.array([x is not None for x in fixed])
+            fixedVals = np.array([x for x in fixed if x is not None])
+            A = p["A"][:,~fixedList]
+            
+            b = p["b"] + (p["A"][:,fixedList]@fixedVals).T
+            compacted.addLowerQuadConstraint(A, b)
+        
+        return compacted
 
 def cutgen(r, xstar, problem, yhat, eps=0.5, verbosity=0):
     """
@@ -659,13 +708,22 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
                     ub[var] = min(ub[var], val)
                 else:
                     ub[var] = val
-        
+
+        fixed = [None]*self.problem.n
+        hasFixed = False
         for i in range(self.problem.n):
+            if i in lb.keys() and i in ub.keys() and lb[i] == ub[i]:
+                fixed[i] = lb[i]
+                hasFixed = True
+                continue
             if i in lb.keys():
                 branchingPoly.append([-lb[i]] + [1 if j==i else 0 for j in range(self.problem.n)])
             if i in ub.keys():
                 branchingPoly.append([ub[i]] + [-1 if j==i else 0 for j in range(self.problem.n)])
-        
+            
+        if hasFixed:
+            self.log(7, f"NODE HAS {len([x for x in fixed if x is not None])} FIXED VARIABLES")        
+
         lowerObj = evalPoly(self.problem.n, self.problem.lowerObj, sol)
         lowerOptObj, lowerOptVals, lowerStatus = solveLower(sol[:self.problem.n1], self.problem)
 
@@ -717,12 +775,19 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
         for p in branchingPoly + prevCuts:
             problem2.addUpperPolyConstraint(p)
 
+        solNotFixed = sol
+        lowerOptValsNotFixed = lowerOptVals
+        if hasFixed:
+            problem2 = fixAndCompactProblem(problem2, fixed)
+            solNotFixed = [x for i,x in enumerate(solNotFixed) if fixed[i] is None]
+            lowerOptValsNotFixed = [x for i,x in enumerate(lowerOptVals) if fixed[self.problem.n1+i] is None]
+
         rr = self.initialR
         cut = None
         isEmpty = False
         while rr <= self.r:
             self.log(6, f"NODE {self.get_node_ID()} GENERATING CUT OF ORDER {rr} WITH SOLUTION {sol} AND IMPROVING SOLUTION {lowerOptVals}.")
-            cut = cutgen(rr, sol, problem2, lowerOptVals, verbosity=self.log.verbosity)
+            cut = cutgen(rr, solNotFixed, problem2, lowerOptValsNotFixed, verbosity=self.log.verbosity)
             if cut[3] == ProblemStatus.DualInfeasible:
                 isEmpty = True
                 break
@@ -744,12 +809,14 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
             self.log(5)
             return
 
+        cutPoly = raisePoly(cut[1], [x is not None for x in fixed])
+        self.add_local(constraint = [self.varnames, cutPoly[1:]], sense="G", rhs=-cutPoly[0])
+
         self.log(5, f"NODE {self.get_node_ID()} FOUND CUT WITH DEPTH {cut[0]}.")
-        self.log(6, cut[1])
+        
+        self.log(6, cutPoly)
         self.log(5)
         
-        cutPoly = list(cut[1])
-        self.add_local(constraint = [self.varnames, cutPoly[1:]], sense="G", rhs=-cutPoly[0])
 
         self.set_node_data({"cuts" : prevCuts + [cutPoly], "branching" : branching, "wasFathomed": False})
 
