@@ -376,6 +376,7 @@ class SOCProblemData:
 def fixAndCompactProblem(problem, fixed):
     n1 = problem.n1 - len([x for x in fixed[:problem.n1] if x is not None])
     n2 = problem.n2 - len([x for x in fixed[problem.n1:] if x is not None])
+    n = n1 + n2
 
     upperObj = fixAndCompactPoly(problem.n, problem.upperObj, fixed)
     lowerObj = fixAndCompactPoly(problem.n, problem.lowerObj, fixed)
@@ -397,11 +398,11 @@ def fixAndCompactProblem(problem, fixed):
 
         for p in problem.upperPoly:
             pp = fixAndCompactPoly(problem.n, p, fixed)
-            if len(pp) > 1:
+            if degree(pp,n) == 1:
                 compacted.addUpperPolyConstraint(pp)
         for p in problem.lowerPoly:
             pp = fixAndCompactPoly(problem.n, p, fixed)
-            if len(pp) > 1:
+            if degree(pp,n) == 1:
                 compacted.addLowerPolyConstraint(pp)
 
         for p in problem.upperQuadConstraints:
@@ -422,7 +423,7 @@ def fixAndCompactProblem(problem, fixed):
         
         return compacted
 
-def cutgen(r, xstar, problem, yhat, eps=0.5, verbosity=0):
+def cutgen(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps=0.5, verbosity=0):
     """
     Generate disjunctive cut to separate xstar from bilevel feasible region.
 
@@ -451,51 +452,27 @@ def cutgen(r, xstar, problem, yhat, eps=0.5, verbosity=0):
         cut generation program problem status
     """
     if type(problem) is GenericProblemData:
-        return cutgen_generic(r, xstar, problem, yhat, eps, verbosity)
+        return cutgen_generic(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps, verbosity)
     elif type(problem) is SOCProblemData:
-        return cutgen_soc(r, xstar, problem, yhat, eps, verbosity)
+        return cutgen_soc(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps, verbosity)
 
-def cutgen_generic(r, xstar, problem, yhat, eps=0.5, verbosity=0):
+def cutgen_generic(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps=0.5, verbosity=0):
     allPoly = problem.upperPoly + problem.lowerPoly
 
     rAll = [ceil(degree(p, problem.n)/2) for p in allPoly]
 
-    lowerObjOpt = evalPoly(problem.n, problem.lowerObj, xstar[:problem.n1] + yhat)
+    #lowerObjOpt = evalPoly(problem.n, problem.lowerObj, xstar[:problem.n1] + yhat)
 
     m1 = len(problem.upperPoly)
     m2 = len(problem.lowerPoly)
     m = m1 + m2
 
-    polyHat = []
-    for j in range(m2):
-        temp = [0]*len(problem.lowerPoly[j])
-        for i in range(len(temp)):
-            alpha = grlex(i,problem.n)
-            if (alpha[problem.n1:] > 0).any():
-                continue
-
-            p = diffPolyMon(problem.n, problem.lowerPoly[j], alpha)
-            temp[i] = evalPoly(problem.n, p, [0]*problem.n1 + yhat) / exponentFactorial(alpha)
-
-        temp[0] += eps
-
-        if degree(temp, problem.n) >= 1:
-            polyHat.append(temp)
+    polyHat = [p for p in lowerPolyHat if degree(p, problem.n) >= 1]
     polyN = len(polyHat)
+    for j in range(polyN):
+        polyHat[j][0] += eps
 
-    lowerObjHat = [0]*len(problem.lowerObj)
-    for i in range(len(lowerObjHat)):
-        lowerObjHat[i] = -problem.lowerObj[i]
-        alpha = grlex(i, problem.n)
-        if (alpha[problem.n1:] > 0).any():
-            continue
-        
-        p = diffPolyMon(problem.n, problem.lowerObj, alpha)
-        lowerObjHat[i] += evalPoly(problem.n, p, [0]*problem.n1 + yhat) / exponentFactorial(alpha)
-    lowerObjHat[0] += eps
-    
-
-    rG = ceil(degree(problem.lowerObj, problem.n)/2)
+    rG = ceil(degree(lowerObjHat, problem.n)/2)
     rLower = [ceil(degree(p, problem.n)/2) for p in polyHat]
     
     with mk.Model() as M:
@@ -517,10 +494,11 @@ def cutgen_generic(r, xstar, problem, yhat, eps=0.5, verbosity=0):
 
         M.objective(mk.ObjectiveSense.Minimize, mk.Expr.dot(alpha[1:], xstar) + alpha[0])
 
-        M.constraint(alphaLong == localizingConjugate(r,r,problem.n,[1],LambdaG) + \
-            localizingConjugate(r-rG,r,problem.n,lowerObjHat,GammaG) + \
-            sum([localizingConjugate(r-rAll[i],r,problem.n,allPoly[i],DeltaG[i]) for i in range(m)])
-        )
+        if degree(lowerObjHat, problem.n) >= 1:
+            M.constraint(alphaLong == localizingConjugate(r,r,problem.n,[1],LambdaG) + \
+                localizingConjugate(r-rG,r,problem.n,lowerObjHat,GammaG) + \
+                sum([localizingConjugate(r-rAll[i],r,problem.n,allPoly[i],DeltaG[i]) for i in range(m)])
+            )
         for j in range(polyN):
             M.constraint(alphaLong == localizingConjugate(r,r,problem.n,[1],Lambda[j]) - \
                 localizingConjugate(r-rLower[j],r,problem.n,polyHat[j],Gamma[j]) + \
@@ -537,13 +515,13 @@ def cutgen_generic(r, xstar, problem, yhat, eps=0.5, verbosity=0):
         return M.primalObjValue(), alpha.level(), M.getPrimalSolutionStatus(), M.getProblemStatus()
 
 
-def cutgen_soc(r, xstar, problem, yhat, eps=0.5, verbosity=0):
+def cutgen_soc(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps=0.5, verbosity=0):
     allPoly = problem.upperPoly + problem.lowerPoly
 
     rAll = [ceil(degree(p, problem.n)/2) for p in allPoly]
 
-    lowerObjOpt = evalPoly(problem.n, problem.lowerObj, xstar[:problem.n1] + yhat)
-    lowerObjCon = problem.getLowerObjConic(lowerObjOpt, block=True)
+    #lowerObjOpt = evalPoly(problem.n, problem.lowerObj, xstar[:problem.n1] + yhat)
+    #lowerObjCon = problem.getLowerObjConic(lowerObjOpt, block=True)
 
     bigMat = problem.getBigMatrix(block=True)
 
@@ -551,18 +529,11 @@ def cutgen_soc(r, xstar, problem, yhat, eps=0.5, verbosity=0):
     m2 = len(problem.lowerPoly)
     m = m1 + m2
 
+
     linearPolyHat = []
     quadPolyHat = []
     for j in range(m2):
-        temp = [0]*len(problem.lowerPoly[j])
-        for i in range(len(temp)):
-            alpha = grlex(i,problem.n)
-            if (alpha[problem.n1:] > 0).any():
-                continue
-
-            p = diffPolyMon(problem.n, problem.lowerPoly[j], alpha)
-            temp[i] = evalPoly(problem.n, p, [0]*problem.n1 + yhat) / exponentFactorial(alpha)
-
+        temp = lowerPolyHat[j]
         temp[0] += eps
 
         deg = degree(temp, problem.n)
@@ -584,7 +555,8 @@ def cutgen_soc(r, xstar, problem, yhat, eps=0.5, verbosity=0):
         alphaLong = mk.Expr.vstack(alpha, mk.Expr.zeros(s(2*r, problem.n) - 1 - problem.n))
 
         lambdaG = M.variable("lambdaG", mk.Domain.greaterThan(0))
-        gammaG = M.variable("gammaG", mosekQuadOrLinearDomain(lowerObjCon.shape[0]))
+        #gammaG = M.variable("gammaG", mosekQuadOrLinearDomain(lowerObjCon.shape[0]))
+        gammaG = M.variable("gammaG", mk.Domain.greaterThan(0))
         deltaG, deltaG_ = mosekConeProductVar(M, problem.getConeProduct(), "deltaG")
 
         lambdaa = None
@@ -612,7 +584,9 @@ def cutgen_soc(r, xstar, problem, yhat, eps=0.5, verbosity=0):
     
         one = np.zeros(1+problem.n)
         one[0] = 1
-        M.constraint(alpha == one * lambdaG + bigMat.T @ deltaG + problem.getLowerObjConic(lowerObjOpt + eps, block=True).T @ gammaG)
+        #M.constraint(alpha == one * lambdaG + bigMat.T @ deltaG + problem.getLowerObjConic(lowerObjOpt + eps, block=True).T @ gammaG)
+        if degree(lowerObjHat, problem.n) >= 1:
+            M.constraint(alpha == one * lambdaG + bigMat.T @ deltaG + np.array(lowerObjHat) * gammaG)
         
         for j in range(quadPolyN):
             M.constraint(alphaLong == localizingConjugate(r,r,problem.n,[1],Lambda[j]) - \
@@ -626,7 +600,7 @@ def cutgen_soc(r, xstar, problem, yhat, eps=0.5, verbosity=0):
         M.constraint(mk.Expr.vstack(1,alpha[1:]), mk.Domain.inQCone())
         
         M.solve()
-    
+
         if M.getPrimalSolutionStatus() != mk.SolutionStatus.Optimal:
             return None, None, M.getPrimalSolutionStatus(), M.getProblemStatus()
     
@@ -712,7 +686,7 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
         fixed = [None]*self.problem.n
         hasFixed = False
         for i in range(self.problem.n):
-            if i in lb.keys() and i in ub.keys() and lb[i] == ub[i]:
+            if self.doModelReduction and i in lb.keys() and i in ub.keys() and lb[i] == ub[i]:
                 fixed[i] = lb[i]
                 hasFixed = True
                 continue
@@ -721,7 +695,7 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
             if i in ub.keys():
                 branchingPoly.append([ub[i]] + [-1 if j==i else 0 for j in range(self.problem.n)])
             
-        if hasFixed:
+        if self.doModelReduction and hasFixed:
             self.log(7, f"NODE HAS {len([x for x in fixed if x is not None])} FIXED VARIABLES")        
 
         lowerObj = evalPoly(self.problem.n, self.problem.lowerObj, sol)
@@ -738,7 +712,6 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
             if self.incumbentOpt is None or self.get_objective_value() < self.incumbentOpt:
                 self.incumbentOpt = self.get_objective_value()
                 self.incumbentSol = sol
-                self.log.setFixed(f"## INCUMBENT AT SOLUTION {sol} WITH OBJECTIVE VALUE {self.incumbentOpt}")
             return
 
         artificialSol = sol[:self.problem.n1] + lowerOptVals
@@ -757,8 +730,19 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
                 if self.incumbentOpt is None or artificialObj < self.incumbentOpt:
                     self.incumbentOpt = artificialObj
                     self.incumbentSol = artificialSol
-                    self.log.setFixed(f"## (ARTIFICIAL) INCUMBENT AT SOLUTION {artificialSol} WITH OBJECTIVE VALUE {artificialObj}")
+
+        if self.incumbentOpt is not None:
+            self.log.setFixed(f"## INCUMBENT AT SOLUTION {self.incumbentSol} WITH OBJECTIVE VALUE {self.incumbentOpt}. RUNNING FOR {round(self.get_time()-self.startTime,2)}s.")
+        else:
+            self.log.setFixed(f"## NO INCUMBENT FOUND YET. RUNNING FOR {round(self.get_time() - self.startTime,2)}s.")
+            
                 
+        
+        if self.doModelReduction and hasFixed and len([x for x in fixed if x is not None]) == self.problem.n:
+            self.add_local(constraint = [[0], [0]], sense="G", rhs=1) # FATHOM. 0*x > 1
+            self.log(7, f"NODE {self.get_node_ID()} IS BILEVEL-INFEASIBLE AND HAS ALL VARIABLES FIXED. FATHOMING") 
+            self.log(5)
+            return
             
                 
         if self.artificialIncumbentObj and self.get_objective_value() > self.artificialIncumbentObj:
@@ -777,17 +761,28 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
 
         solNotFixed = sol
         lowerOptValsNotFixed = lowerOptVals
-        if hasFixed:
+        if self.doModelReduction and hasFixed:
             problem2 = fixAndCompactProblem(problem2, fixed)
             solNotFixed = [x for i,x in enumerate(solNotFixed) if fixed[i] is None]
             lowerOptValsNotFixed = [x for i,x in enumerate(lowerOptVals) if fixed[self.problem.n1+i] is None]
+
+        lowerPolyHat = []
+        for p in self.problem.lowerPoly:
+            lowerPolyHat.append(fixAndCompactPoly(self.problem.n, fixVarPoly(self.problem.n, p, [None]*self.problem.n1 + lowerOptVals), fixed))
+
+        lowerObjHat = [0.5 + evalPoly(self.problem.n, self.problem.lowerObj, [0]*self.problem.n1 + lowerOptVals) - self.problem.lowerObj[0]] + \
+            [0]*self.problem.n1 + [-x for x in self.problem.lowerObj[1+self.problem.n1:]]
+        if self.doModelReduction and hasFixed:
+            lowerObjHat = fixAndCompactPoly(self.problem.n, lowerObjHat, fixed)
+
+        self.cutgenTally["total"] += 1
 
         rr = self.initialR
         cut = None
         isEmpty = False
         while rr <= self.r:
             self.log(6, f"NODE {self.get_node_ID()} GENERATING CUT OF ORDER {rr} WITH SOLUTION {sol} AND IMPROVING SOLUTION {lowerOptVals}.")
-            cut = cutgen(rr, solNotFixed, problem2, lowerOptValsNotFixed, verbosity=self.log.verbosity)
+            cut = cutgen(rr, solNotFixed, problem2, lowerOptValsNotFixed, lowerObjHat, lowerPolyHat, verbosity=self.log.verbosity)
             if cut[3] == ProblemStatus.DualInfeasible:
                 isEmpty = True
                 break
@@ -796,6 +791,7 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
             rr += 1
 
         if isEmpty:
+            self.cutgenTally["empty"] += 1
             self.add_local(constraint = [[0], [0]], sense="G", rhs=1) # FATHOM. 0*x > 1
             self.log(5, f"NODE {self.get_node_ID()} IS INFEASIBLE. FATHOMING.")
             self.set_node_data({"cuts" : prevCuts, "branching" : branching, "wasFathomed": True})
@@ -803,11 +799,21 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
             return
 
         if rr > self.r:
+            self.cutgenTally["failed"] += 1
             self.add_local(constraint = [[0], [0]], sense="G", rhs=1) # FATHOM. 0*x > 1
             self.log(5, f"NODE {self.get_node_ID()} FATHOMED BECAUSE CUT GEN FAILED.")
             self.log(5, problem2.upperPoly, problem2.lowerPoly)
+            self.log(5, problem2.upperObj, problem2.lowerObj)
+            self.log(5, fixed)
+            self.log(5, solNotFixed, lowerOptValsNotFixed)
+            self.log(5, branching)
+            self.log(5, lowerPolyHat)
             self.log(5)
+            #sys.exit(0)
             return
+
+        self.cutgenTally["success"] += 1
+        self.cutgenTally[f"success{rr}"] += 1
 
         cutPoly = raisePoly(cut[1], [x is not None for x in fixed])
         self.add_local(constraint = [self.varnames, cutPoly[1:]], sense="G", rhs=-cutPoly[0])
@@ -820,7 +826,7 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
 
         self.set_node_data({"cuts" : prevCuts + [cutPoly], "branching" : branching, "wasFathomed": False})
 
-def solve(problem, cutTol=0.001, r=2, initialR=1, verbosity=0, fixedMessage=False):
+def solve(problem, cutTol=0.001, r=2, initialR=1, verbosity=0, fixedMessage=False, doModelReduction=True):
     """
     Solve non-linear integer bilevel program.
 
@@ -864,6 +870,17 @@ def solve(problem, cutTol=0.001, r=2, initialR=1, verbosity=0, fixedMessage=Fals
     cut_cb.log = log
     cut_cb.incumbentOpt = None
     cut_cb.incumbentSol = None
+    cut_cb.doModelReduction = doModelReduction
+
+    cut_cb.cutgenTally = {
+        "total" : 0,
+        "failed" : 0,
+        "success" : 0,
+        "success1" : 0,
+        "success2" : 0,
+        "success3" : 0,
+        "empty" : 0
+    }
     
     branch_cb = p.register_callback(InfoBranchCallback)
     branch_cb.log = log
@@ -872,15 +889,17 @@ def solve(problem, cutTol=0.001, r=2, initialR=1, verbosity=0, fixedMessage=Fals
         p.set_results_stream(None)
 
     startTime = p.get_time()
+    cut_cb.startTime = startTime
     p.solve()
-
+    
     if cut_cb.incumbentOpt is not None: # OPTIMAL
         data = {
             "objectiveValue" : cut_cb.incumbentOpt,
             "solution" : cut_cb.incumbentSol,
             "problemStatus" : p.solution.get_status(),
             "nodes" : p.solution.progress.get_num_nodes_processed(),
-            "time" : p.get_time() - startTime
+            "time" : p.get_time() - startTime,
+            "cutgenTally" : cut_cb.cutgenTally
         }
         return data
     else:
@@ -889,6 +908,7 @@ def solve(problem, cutTol=0.001, r=2, initialR=1, verbosity=0, fixedMessage=Fals
             "solution" : None,
             "problemStatus" : p.solution.get_status(),
             "nodes" : p.solution.progress.get_num_nodes_processed(),
-            "time" : p.get_time() - startTime
+            "time" : p.get_time() - startTime,
+            "cutgenTally" : cut_cb.cutgenTally
         }
         return data
