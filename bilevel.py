@@ -16,9 +16,10 @@ import sys
 
 class VerboseLogger:
     
-    def __init__(self, verbosity, fixed, doFixed=False):
+    def __init__(self, verbosity, fixed, doFixed=False, logFile=None):
         self.verbosity = verbosity
         self.doFixed = doFixed
+        self.logFile=logFile
         self.setFixed(fixed)
 
     def __call__(self, verb, *args):
@@ -27,17 +28,17 @@ class VerboseLogger:
                 charlength = sum([len(str(arg)) for arg in args]) - len(args) + 1
                 pad = len(self.fixed) - charlength + 1
                 if pad > 0:
-                    print(*args, " "*pad)
+                    print(*args, " "*pad, file=self.logFile)
                 else:
                     print(*args)
-                print(self.fixed, end="\r", flush=True)
+                print(self.fixed, end="\r", flush=True, file=self.logFile)
             else:
-                print(*args)
+                print(*args, file=self.logFile)
 
     def setFixed(self, fixed):
         self.fixed = fixed
         if self.doFixed:
-            print(fixed, end="\r", flush=True)
+            print(fixed, end="\r", flush=True, file=self.logFile)
             
 
 def cplexAddPolyConstraints(model, problem):
@@ -423,7 +424,7 @@ def fixAndCompactProblem(problem, fixed):
         
         return compacted
 
-def cutgen(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps=0.5, verbosity=0):
+def cutgen(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps=0.5, verbosity=0, logFile=None):
     """
     Generate disjunctive cut to separate xstar from bilevel feasible region.
 
@@ -452,11 +453,11 @@ def cutgen(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps=0.5, verbosit
         cut generation program problem status
     """
     if type(problem) is GenericProblemData:
-        return cutgen_generic(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps, verbosity)
+        return cutgen_generic(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps, verbosity, logFile)
     elif type(problem) is SOCProblemData:
-        return cutgen_soc(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps, verbosity)
+        return cutgen_soc(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps, verbosity, logFile)
 
-def cutgen_generic(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps=0.5, verbosity=0):
+def cutgen_generic(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps=0.5, verbosity=0, logFile=None):
     allPoly = problem.upperPoly + problem.lowerPoly
 
     rAll = [ceil(degree(p, problem.n)/2) for p in allPoly]
@@ -477,7 +478,7 @@ def cutgen_generic(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps=0.5, 
     
     with mk.Model() as M:
         if r >= 2 and verbosity >= 7:
-    	    M.setLogHandler(sys.stdout)
+    	    M.setLogHandler(sys.stdout if logFile is None else logFile)
     	    M.setSolverParam("log", 10)
 
         alpha = M.variable(1+problem.n, mk.Domain.unbounded())
@@ -515,7 +516,7 @@ def cutgen_generic(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps=0.5, 
         return M.primalObjValue(), alpha.level(), M.getPrimalSolutionStatus(), M.getProblemStatus()
 
 
-def cutgen_soc(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps=0.5, verbosity=0):
+def cutgen_soc(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps=0.5, verbosity=0, logFile=None):
     allPoly = problem.upperPoly + problem.lowerPoly
 
     rAll = [ceil(degree(p, problem.n)/2) for p in allPoly]
@@ -548,8 +549,8 @@ def cutgen_soc(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps=0.5, verb
     
     with mk.Model() as M:
         if r >= 2 and verbosity >= 7:
-        	M.setLogHandler(sys.stdout)
-        	M.setSolverParam("log", 10)
+            M.setLogHandler(sys.stdout if logFile is None else logFile)
+            M.setSolverParam("log", 10)
 
         alpha = M.variable(1+problem.n, mk.Domain.unbounded())
         alphaLong = mk.Expr.vstack(alpha, mk.Expr.zeros(s(2*r, problem.n) - 1 - problem.n))
@@ -782,7 +783,7 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
         isEmpty = False
         while rr <= self.r:
             self.log(6, f"NODE {self.get_node_ID()} GENERATING CUT OF ORDER {rr} WITH SOLUTION {sol} AND IMPROVING SOLUTION {lowerOptVals}.")
-            cut = cutgen(rr, solNotFixed, problem2, lowerOptValsNotFixed, lowerObjHat, lowerPolyHat, verbosity=self.log.verbosity)
+            cut = cutgen(rr, solNotFixed, problem2, lowerOptValsNotFixed, lowerObjHat, lowerPolyHat, verbosity=self.log.verbosity, logFile=self.logFile)
             if cut[3] == ProblemStatus.DualInfeasible:
                 isEmpty = True
                 break
@@ -826,7 +827,7 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
 
         self.set_node_data({"cuts" : prevCuts + [cutPoly], "branching" : branching, "wasFathomed": False})
 
-def solve(problem, cutTol=0.001, r=2, initialR=1, verbosity=0, fixedMessage=False, doModelReduction=True):
+def solve(problem, cutTol=0.001, r=2, initialR=1, verbosity=0, fixedMessage=False, doModelReduction=True, logFile=None):
     """
     Solve non-linear integer bilevel program.
 
@@ -842,7 +843,7 @@ def solve(problem, cutTol=0.001, r=2, initialR=1, verbosity=0, fixedMessage=Fals
         initial order of Putinar relaxation to try (1 by default)
     """
 
-    log = VerboseLogger(verbosity, "## NO INCUMBENT FOUND YET", fixedMessage)
+    log = VerboseLogger(verbosity, "## NO INCUMBENT FOUND YET", fixedMessage, logFile)
     
     p = cplex.Cplex()
     p.objective.set_sense(p.objective.sense.minimize)
@@ -861,6 +862,8 @@ def solve(problem, cutTol=0.001, r=2, initialR=1, verbosity=0, fixedMessage=Fals
     p.parameters.preprocessing.boundstrength.set(0)
     p.parameters.preprocessing.aggregator.set(0)
 
+    p.parameters.timelimit.set(3600)
+
     cut_cb = p.register_callback(CutGenCallback)
     cut_cb.problem = problem
     cut_cb.varnames = varnames
@@ -871,6 +874,7 @@ def solve(problem, cutTol=0.001, r=2, initialR=1, verbosity=0, fixedMessage=Fals
     cut_cb.incumbentOpt = None
     cut_cb.incumbentSol = None
     cut_cb.doModelReduction = doModelReduction
+    cut_cb.logFile = logFile
 
     cut_cb.cutgenTally = {
         "total" : 0,
@@ -887,6 +891,8 @@ def solve(problem, cutTol=0.001, r=2, initialR=1, verbosity=0, fixedMessage=Fals
     
     if verbosity < 1:
         p.set_results_stream(None)
+    elif logFile is not None:
+        p.set_results_stream(logFile)
 
     startTime = p.get_time()
     cut_cb.startTime = startTime

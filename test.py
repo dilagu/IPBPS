@@ -4,7 +4,7 @@ import numpy as np
 import sys
 import os
 
-def readQBMKPFile(instance):
+def readProblemFile(instance):
     f = open(f"instances/{instance}.prob", "r")
     data = f.read().split("\n")
 
@@ -42,7 +42,7 @@ if not os.path.isfile(f"instances/{instance}.prob"):
     print(f"ERROR. COULDN'T FIND PROBLEM {instance}")
     sys.exit(1)
 
-problem = readQBMKPFile(instance)
+problem = readProblemFile(instance)
 
 if len(sys.argv) == 6:
     try: 
@@ -59,7 +59,6 @@ if len(sys.argv) == 6:
         print("WRONG USAGE. FOURTH AND FIFTH ARGUMENTS MUST BE NUMBERS")
         sys.exit(1)
 
-input("READY")
 solData = solve(problem, r=2, verbosity=int(sys.argv[2]), fixedMessage=True, doModelReduction=(sys.argv[3]=="1"))
 print(f"STATUS IS {solData["problemStatus"]}")
 print(f"OPTIMAL OBJECTIVE VALUE IS {solData["objectiveValue"]}")
