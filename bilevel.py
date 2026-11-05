@@ -11,6 +11,7 @@ import mosek
 import mosek.fusion as mk
 import mosek.fusion.pythonic
 from mosek.fusion import ProblemStatus, SolutionStatus
+import time
 
 import sys
 
@@ -424,7 +425,7 @@ def fixAndCompactProblem(problem, fixed):
         
         return compacted
 
-def cutgen(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps=0.5, verbosity=0, logFile=None):
+def cutgen(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps=0.5, verbosity=0, logFile=None, timeLimit=None):
     """
     Generate disjunctive cut to separate xstar from bilevel feasible region.
 
@@ -453,11 +454,11 @@ def cutgen(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps=0.5, verbosit
         cut generation program problem status
     """
     if type(problem) is GenericProblemData:
-        return cutgen_generic(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps, verbosity, logFile)
+        return cutgen_generic(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps, verbosity, logFile, timeLimit)
     elif type(problem) is SOCProblemData:
-        return cutgen_soc(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps, verbosity, logFile)
+        return cutgen_soc(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps, verbosity, logFile, timeLimit)
 
-def cutgen_generic(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps=0.5, verbosity=0, logFile=None):
+def cutgen_generic(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps=0.5, verbosity=0, logFile=None, timeLimit=None):
     allPoly = problem.upperPoly + problem.lowerPoly
 
     rAll = [ceil(degree(p, problem.n)/2) for p in allPoly]
@@ -507,6 +508,14 @@ def cutgen_generic(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps=0.5, 
             )
 
         M.constraint(mk.Expr.vstack(1,alpha[1:]), mk.Domain.inQCone())
+        
+        if timeLimit is not None:
+            startTime = time.time()
+            def timeCallback(caller):
+                if time.time() - startTime >= timeLimit:
+                    return 1
+                return 0
+            M.setCallbackHandler(timeCallback)
     
         M.solve()
 
@@ -516,7 +525,7 @@ def cutgen_generic(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps=0.5, 
         return M.primalObjValue(), alpha.level(), M.getPrimalSolutionStatus(), M.getProblemStatus()
 
 
-def cutgen_soc(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps=0.5, verbosity=0, logFile=None):
+def cutgen_soc(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps=0.5, verbosity=0, logFile=None, timeLimit=None):
     allPoly = problem.upperPoly + problem.lowerPoly
 
     rAll = [ceil(degree(p, problem.n)/2) for p in allPoly]
@@ -600,6 +609,14 @@ def cutgen_soc(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps=0.5, verb
         
         M.constraint(mk.Expr.vstack(1,alpha[1:]), mk.Domain.inQCone())
         
+        if timeLimit is not None:
+            startTime = time.time()
+            def timeCallback(caller):
+                if time.time() - startTime >= timeLimit:
+                    return 1
+                return 0
+            M.setCallbackHandler(timeCallback)
+
         M.solve()
 
         if M.getPrimalSolutionStatus() != mk.SolutionStatus.Optimal:
@@ -783,7 +800,10 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
         isEmpty = False
         while rr <= self.r:
             self.log(6, f"NODE {self.get_node_ID()} GENERATING CUT OF ORDER {rr} WITH SOLUTION {sol} AND IMPROVING SOLUTION {lowerOptVals}.")
-            cut = cutgen(rr, solNotFixed, problem2, lowerOptValsNotFixed, lowerObjHat, lowerPolyHat, verbosity=self.log.verbosity, logFile=self.logFile)
+            timeLimit = self.startTime + self.timeLimit - self.get_time()
+            if timeLimit <= 0:
+                return
+            cut = cutgen(rr, solNotFixed, problem2, lowerOptValsNotFixed, lowerObjHat, lowerPolyHat, verbosity=self.log.verbosity, logFile=self.logFile, timeLimit=timeLimit)
             if cut[3] == ProblemStatus.DualInfeasible:
                 isEmpty = True
                 break
@@ -862,7 +882,9 @@ def solve(problem, cutTol=0.001, r=2, initialR=1, verbosity=0, fixedMessage=Fals
     p.parameters.preprocessing.boundstrength.set(0)
     p.parameters.preprocessing.aggregator.set(0)
 
-    p.parameters.timelimit.set(3600)
+
+    timeLimit = 7200
+    p.parameters.timelimit.set(timeLimit)
 
     cut_cb = p.register_callback(CutGenCallback)
     cut_cb.problem = problem
@@ -875,6 +897,7 @@ def solve(problem, cutTol=0.001, r=2, initialR=1, verbosity=0, fixedMessage=Fals
     cut_cb.incumbentSol = None
     cut_cb.doModelReduction = doModelReduction
     cut_cb.logFile = logFile
+    cut_cb.timeLimit = timeLimit
 
     cut_cb.cutgenTally = {
         "total" : 0,

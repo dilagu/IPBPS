@@ -40,8 +40,9 @@ def readProblemFile(instance):
 def solveProblem(instance):
     with open(f"results/{instance}.sol", "w") as f, open(f"results/{instance}.log", "w") as logf:
             problem = readProblemFile(instance)
+            print(f"> STARTED INSTANCE {instance}")
             solData = solve(problem, r=2, verbosity=7, fixedMessage=False, logFile=logf, doModelReduction=True)
-            print(f"SOLVED INSTANCE {instance}")
+            print(f"< SOLVED INSTANCE {instance}")
             
             f.write(f"name {instance}\n")
             f.write(f"status {solData["problemStatus"]}\n")
@@ -58,26 +59,24 @@ def solveProblem(instance):
             f.write(f"order_2_cuts {cutgenTally["success2"]}\n")
 
 if __name__ == "__main__":
-    nn = [n for n in range(1,10 + 1)] # from 1 to 10 variables each level
+    nn = [n for n in range(2,10+1,2)]
     mm = [m for m in range(1,3 + 1)] # from 1 to 3 constraints each level
     RR = [(3.0,5.0), (5.0,10.0), (10.0,15.0)]
-    MM = [100,200,500]
     
-    N = 10
+    N = 5
     
     queue = []
     
-    for args in product(nn, mm, RR, MM):
+    for args in product(nn, mm, RR):
         n1 = args[0]
         n2 = args[0]
         m1 = args[1]
         m2 = args[1]
         rmin = args[2][0]
         rmax = args[2][1]
-        M = args[3]
         
         for i in range(N):
-            queue.append(f"instance-{i+1}-{n1}-{n2}-{m1}-{m2}-{rmin}-{rmax}-{M}")
+            queue.append(f"instance-{i+1}-{n1}-{n2}-{m1}-{m2}-{rmin}-{rmax}-100")
     
     pool = Pool()
     outputs = pool.map(solveProblem, queue)
