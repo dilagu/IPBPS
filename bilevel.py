@@ -12,7 +12,7 @@ import mosek.fusion as mk
 import mosek.fusion.pythonic
 from mosek.fusion import ProblemStatus, SolutionStatus
 import time
-
+import threading
 import sys
 
 class VerboseLogger:
@@ -126,7 +126,7 @@ def mosekConeProductVar(model, cones, name):
         list of all individual variables
     """
     variables = [model.variable(f"{name}-{i}", cone) for i,cone in enumerate(cones)]
-    var = mk.Expr.vstack(variables)
+    var = mk.Var.vstack(variables)
     return var, variables
 
 def mosekQuadOrLinearDomain(dim):
@@ -266,7 +266,7 @@ class SOCProblemData:
         A = -0.5*(A + A.T)
 
         eigvals, eigvec = np.linalg.eigh(A)
-        if np.any(eigvals) < 0:
+        if np.any(eigvals < 0):
             print("ERROR: INVALID NON-CONCAVE POLYNOMIAL")
             return
         
@@ -350,8 +350,9 @@ class SOCProblemData:
         return np.block([b,A]) if block else (A,b)
 
     def getConeProduct(self):
-        return [mk.Domain.greaterThan(0,len(self.upperLinearConstraints + self.lowerLinearConstraints))] + \
-               [mk.Domain.inQCone(cons["A"].shape[0]) for cons in self.upperQuadConstraints + self.lowerQuadConstraints]
+        nLinear = len(self.upperLinearConstraints + self.lowerLinearConstraints)
+        orthant = [mk.Domain.greaterThan(0,nLinear)] if nLinear > 0 else []
+        return orthant + [mk.Domain.inQCone(cons["A"].shape[0]) for cons in self.upperQuadConstraints + self.lowerQuadConstraints]
 
     def getLowerObjConic(self, ub, block=False):
         deg = degree(self.lowerObj, self.n)
@@ -482,6 +483,8 @@ def cutgen_generic(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps=0.5, 
     	    M.setLogHandler(sys.stdout if logFile is None else logFile)
     	    M.setSolverParam("log", 10)
 
+        M.setSolverParam("numThreads", 1)
+
         alpha = M.variable(1+problem.n, mk.Domain.unbounded())
         alphaLong = mk.Expr.vstack(alpha, mk.Expr.zeros(s(2*r, problem.n) - 1 - problem.n))
 
@@ -499,12 +502,12 @@ def cutgen_generic(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps=0.5, 
         if degree(lowerObjHat, problem.n) >= 1:
             M.constraint(alphaLong == localizingConjugate(r,r,problem.n,[1],LambdaG) + \
                 localizingConjugate(r-rG,r,problem.n,lowerObjHat,GammaG) + \
-                sum([localizingConjugate(r-rAll[i],r,problem.n,allPoly[i],DeltaG[i]) for i in range(m)])
+                Expr.add([localizingConjugate(r-rAll[i],r,problem.n,allPoly[i],DeltaG[i]) for i in range(m)])
             )
         for j in range(polyN):
             M.constraint(alphaLong == localizingConjugate(r,r,problem.n,[1],Lambda[j]) - \
                 localizingConjugate(r-rLower[j],r,problem.n,polyHat[j],Gamma[j]) + \
-                sum([localizingConjugate(r-rAll[i],r,problem.n,allPoly[i],Delta[j][i]) for i in range(m)])
+                Expr.add([localizingConjugate(r-rAll[i],r,problem.n,allPoly[i],Delta[j][i]) for i in range(m)])
             )
 
         M.constraint(mk.Expr.vstack(1,alpha[1:]), mk.Domain.inQCone())
@@ -561,6 +564,8 @@ def cutgen_soc(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps=0.5, verb
             M.setLogHandler(sys.stdout if logFile is None else logFile)
             M.setSolverParam("log", 10)
 
+        M.setSolverParam("numThreads", 1)
+
         alpha = M.variable(1+problem.n, mk.Domain.unbounded())
         alphaLong = mk.Expr.vstack(alpha, mk.Expr.zeros(s(2*r, problem.n) - 1 - problem.n))
 
@@ -601,7 +606,7 @@ def cutgen_soc(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps=0.5, verb
         for j in range(quadPolyN):
             M.constraint(alphaLong == localizingConjugate(r,r,problem.n,[1],Lambda[j]) - \
                 localizingConjugate(r-rLower[j],r,problem.n,quadPolyHat[j],Gamma[j]) + \
-                sum([localizingConjugate(r-rAll[i],r,problem.n,allPoly[i],Delta[j][i]) for i in range(m)])
+                Expr.add([localizingConjugate(r-rAll[i],r,problem.n,allPoly[i],Delta[j][i]) for i in range(m)])
             )
     
         for j in range(linearPolyN):
@@ -727,14 +732,14 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
             self.log(5, f"NODE {self.get_node_ID()} IS BILEVEL FEASIBLE WITH SOLUTION {sol}.")
             self.log(5)
 
-            if self.incumbentOpt is None or self.get_objective_value() < self.incumbentOpt:
-                self.incumbentOpt = self.get_objective_value()
+            if self.incumbentObj is None or self.get_objective_value() < self.incumbentObj:
+                self.incumbentObj = self.get_objective_value()
                 self.incumbentSol = sol
             return
 
         artificialSol = sol[:self.problem.n1] + lowerOptVals
         artificialObj = evalPoly(self.problem.n, self.problem.upperObj, artificialSol)
-        if not self.artificialIncumbentObj or artificialObj < self.artificialIncumbentObj:
+        if self.artificialIncumbentObj is None or artificialObj < self.artificialIncumbentObj:
             isUpperFeasible = True
             for p in self.problem.upperPoly:
                 if evalPoly(self.problem.n, p, artificialSol) < 0:
@@ -743,14 +748,18 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
             if isUpperFeasible:
                 self.artificialIncumbentObj = artificialObj
                 self.artificialIncumbentSol = artificialSol
+
+                with self.shared.lock:
+                    self.shared.pendingSol = artificialSol
+
                 self.log(5, f"NODE {self.get_node_ID()} FOUND ARTIFICIAL INCUMBENT {artificialSol}.")
 
-                if self.incumbentOpt is None or artificialObj < self.incumbentOpt:
-                    self.incumbentOpt = artificialObj
+                if self.incumbentObj is None or artificialObj < self.incumbentObj:
+                    self.incumbentObj = artificialObj
                     self.incumbentSol = artificialSol
 
-        if self.incumbentOpt is not None:
-            self.log.setFixed(f"## INCUMBENT AT SOLUTION {self.incumbentSol} WITH OBJECTIVE VALUE {self.incumbentOpt}. RUNNING FOR {round(self.get_time()-self.startTime,2)}s.")
+        if self.incumbentObj is not None:
+            self.log.setFixed(f"## INCUMBENT AT SOLUTION {self.incumbentSol} WITH OBJECTIVE VALUE {self.incumbentObj}. RUNNING FOR {round(self.get_time()-self.startTime,2)}s.")
         else:
             self.log.setFixed(f"## NO INCUMBENT FOUND YET. RUNNING FOR {round(self.get_time() - self.startTime,2)}s.")
             
@@ -763,7 +772,7 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
             return
             
                 
-        if self.artificialIncumbentObj and self.get_objective_value() > self.artificialIncumbentObj:
+        if self.incumbentObj is not None and self.get_objective_value() > self.incumbentObj:
             self.add_local(constraint = [[0], [0]], sense="G", rhs=1) # FATHOM. 0*x > 1
             self.log(5, f"NODE {self.get_node_ID()} FATHOMED BY ARTIFICIAL INCUMBENT.")
             self.log(5)
@@ -802,6 +811,7 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
             self.log(6, f"NODE {self.get_node_ID()} GENERATING CUT OF ORDER {rr} WITH SOLUTION {sol} AND IMPROVING SOLUTION {lowerOptVals}.")
             timeLimit = self.startTime + self.timeLimit - self.get_time()
             if timeLimit <= 0:
+                self.abort()
                 return
             cut = cutgen(rr, solNotFixed, problem2, lowerOptValsNotFixed, lowerObjHat, lowerPolyHat, verbosity=self.log.verbosity, logFile=self.logFile, timeLimit=timeLimit)
             if cut[3] == ProblemStatus.DualInfeasible:
@@ -847,6 +857,22 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
 
         self.set_node_data({"cuts" : prevCuts + [cutPoly], "branching" : branching, "wasFathomed": False})
 
+class SharedState:
+
+    def __init__(self):
+        self.pendingSol = None
+        self.lock = threading.Lock()
+
+class ArtificialIncumbentCallback(cplex.callbacks.HeuristicCallback):
+
+    def __call__(self):
+        with self.shared.lock:
+            sol = self.shared.pendingSol
+            self.shared.pendingSol = None
+        if sol is None:
+            return
+        self.set_solution([list(range(self.n)), [float(v) for v in sol]])
+
 def solve(problem, cutTol=0.001, r=2, initialR=1, verbosity=0, fixedMessage=False, doModelReduction=True, logFile=None):
     """
     Solve non-linear integer bilevel program.
@@ -877,7 +903,6 @@ def solve(problem, cutTol=0.001, r=2, initialR=1, verbosity=0, fixedMessage=Fals
     p.parameters.mip.strategy.presolvenode.set(-1)
     p.parameters.preprocessing.presolve.set(0)
     p.parameters.preprocessing.reduce.set(0)
-    p.parameters.preprocessing.reduce.set(0)
     p.parameters.preprocessing.coeffreduce.set(0)
     p.parameters.preprocessing.boundstrength.set(0)
     p.parameters.preprocessing.aggregator.set(0)
@@ -893,7 +918,7 @@ def solve(problem, cutTol=0.001, r=2, initialR=1, verbosity=0, fixedMessage=Fals
     cut_cb.r = r
     cut_cb.initialR = initialR
     cut_cb.log = log
-    cut_cb.incumbentOpt = None
+    cut_cb.incumbentObj = None
     cut_cb.incumbentSol = None
     cut_cb.doModelReduction = doModelReduction
     cut_cb.logFile = logFile
@@ -911,6 +936,13 @@ def solve(problem, cutTol=0.001, r=2, initialR=1, verbosity=0, fixedMessage=Fals
     
     branch_cb = p.register_callback(InfoBranchCallback)
     branch_cb.log = log
+
+    shared = SharedState()
+    cut_cb.shared = shared
+
+    heur_cb = p.register_callback(ArtificialIncumbentCallback)
+    heur_cb.shared = shared
+    heur_cb.n = problem.n
     
     if verbosity < 1:
         p.set_results_stream(None)
@@ -921,9 +953,9 @@ def solve(problem, cutTol=0.001, r=2, initialR=1, verbosity=0, fixedMessage=Fals
     cut_cb.startTime = startTime
     p.solve()
     
-    if cut_cb.incumbentOpt is not None: # OPTIMAL
+    if cut_cb.incumbentObj is not None: # OPTIMAL
         data = {
-            "objectiveValue" : cut_cb.incumbentOpt,
+            "objectiveValue" : cut_cb.incumbentObj,
             "solution" : cut_cb.incumbentSol,
             "problemStatus" : p.solution.get_status(),
             "nodes" : p.solution.progress.get_num_nodes_processed(),

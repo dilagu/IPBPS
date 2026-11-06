@@ -7,6 +7,7 @@ import numpy as np
 from math import comb, floor, ceil, factorial
 from copy import deepcopy
 from mosek.fusion import Expr, Matrix
+from functools import lru_cache
 
 def s(d,n):
     return comb(int(n)+int(d),int(n))
@@ -55,7 +56,7 @@ def grlex(i, n):
         monomial as vector of exponents
     """
     
-    alpha = np.zeros(n)
+    alpha = np.zeros(n, dtype=int)
     if i == 0:
         return alpha
     
@@ -73,6 +74,18 @@ def grlex(i, n):
     alpha[1:] = grlex(j,n-1)
 
     return alpha
+
+@lru_cache(maxsize=None)
+def grlex_t(i,n):
+    return tuple(int(v) for v in grlex(i,n))
+
+@lru_cache(maxsize=None)
+def basis(d,n):
+    return np.array([grlex_t(i,n) for i in rangeS(d,n)], dtype=int)
+
+@lru_cache(maxsize=None)
+def index_table(r, n):
+    return {grlex_t(i,n): i for i in rangeS(r,n)}
 
 def grlexinv(alpha):
     """
@@ -166,30 +179,27 @@ def localizingMatrixComponent(d, n, gamma, f):
 
     return mat
 
-_map_cache = {}
 def localizingMap(d, r, n, f):
-    key = (d, r, n, tuple(f))
-    if key in _map_cache:
-        return _map_cache[key]
-    
-    k = s(d, n)
-    N = s(2*r, n)
-    
-    subi = []
-    subj = []
-    val = []
-    
-    for i in range(N):
-        A = np.asarray(localizingMatrixComponent(d, n, grlex(i, n), f))
-        rr, cc = np.nonzero(A)
-        
-        subi.extend([i]*len(rr))
-        subj.extend((rr*k + cc).tolist())
-        val.extend(A[rr, cc].tolist())
-    
-    Amat = Matrix.sparse(N, k*k, subi, subj, val)
-    _map_cache[key] = Amat
-    return Amat
+    k = s(d,n)
+    N = s(2*r,n)
+
+    B = basis(d,n)
+    idx = index_table(2*r,n)
+
+    subi, subj, val = [], [], []
+    for i, coef in enumerate(f):
+        if coef == 0:
+            continue
+        gamma = grlex(i,n)
+        for a in range(k):
+            for b in range(k):
+                j = idx.get(tuple(B[a] + B[b] + gamma))
+                if j is not None:
+                    subi.append(j)
+                    subj.append(a*k+b)
+                    val.append(float(coef))
+
+    return Matrix.sparse(N, k*k, subi, subj, val)
 
 def localizingConjugate(d, r, n, f, X):
     """
@@ -213,8 +223,6 @@ def localizingConjugate(d, r, n, f, X):
     mosek.fusion.Expression
         conjugate evaluated at X
     """
-    
-    #return Expr.vstack([Expr.dot(localizingMatrixComponent(d, n, grlex(i,n), f), X) for i in rangeS(2*r,n)])
     
     k = s(d,n)
     return Expr.mul(localizingMap(d, r, n, f), X.reshape(k*k))
@@ -382,17 +390,17 @@ def quadToPoly(A, b):
         return [poly1,poly2]
 
 def fixVarPoly(n, p, fixed):
-    fixedInd = [i for i in range(n) if fixed[i] is not None]
-    fixedVals = [x if x is not None else 0 for x in fixed]
     temp = [0]*len(p)
-    for i in range(len(temp)):
-        alpha = grlex(i,n)
-        if (alpha[fixedInd] > 0).any():
+    for i, coef in enumerate(p):
+        if coef == 0:
             continue
 
-        diffed = diffPolyMon(n, p, alpha)
-        temp[i] = evalPoly(n, diffed, fixedVals) / exponentFactorial(alpha)
-
+        alpha = grlex(i,n)
+        for j, val in enumerate(fixed):
+            if val is not None and alpha[j]:
+                coef *= val ** alpha[j]
+                alpha[j] = 0
+        temp[grlexinv(alpha)] += coef
     return temp
 
 def compactPoly(n, p, remove):
