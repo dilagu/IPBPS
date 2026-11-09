@@ -1,6 +1,8 @@
 import csv
 from itertools import product
 
+import sys
+
 nn = [n for n in range(2,10+1,2)]
 nn = [n for n in range(1,10+1)]
 mm = [m for m in range(1,3 + 1)]
@@ -12,7 +14,9 @@ NN = [N for N in range(1,10+1)]
 instancecolumns = ["instance name", "n1", "n2", "m1", "m2", "rmin", "rmax", "M"]
 solutioncolumns = ["status", "objective", "solution", "time", "nodes", "cuts", "failed_cuts", "empty_cuts", "order_1_cuts", "order_2_cuts"]
 
-with open("oldresults.csv", "w", newline="") as csvf:
+csvname = sys.argv[1] if len(sys.argv) > 1 else "results.csv"
+
+with open(csvname, "w", newline="") as csvf:
     
     writer = csv.writer(csvf)
     writer.writerow(instancecolumns + solutioncolumns)    
@@ -30,7 +34,7 @@ with open("oldresults.csv", "w", newline="") as csvf:
         name = f"instance-{N}-{n1}-{n2}-{m1}-{m2}-{rmin}-{rmax}-{M}"
 
         try: 
-            with open(f"oldresults/{name}.sol", "r") as f:
+            with open(f"results/{name}.sol", "r") as f:
                 lines = f.read().split("\n")[:-1]
                 data = dict([line.split(maxsplit=1) for line in lines])  
                 writer.writerow([name, n1, n2, m1, m2, rmin, rmax, M] + [data[key] for key in solutioncolumns])

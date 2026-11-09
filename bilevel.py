@@ -193,8 +193,6 @@ def solveLower(x, problem):
         lower.linear_constraints.add(rhs=[problem.lowerObj[0]], lin_expr=[lin], senses="G")
 
     
-    lower.quadratic_constraints.add()
-
     for p in problem.lowerPoly:
         cplexAddPolyConstraint(lower, problem.n, p)
 

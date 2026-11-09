@@ -78,5 +78,5 @@ if __name__ == "__main__":
         for i in range(N):
             queue.append(f"instance-{i+1}-{n1}-{n2}-{m1}-{m2}-{rmin}-{rmax}-100")
     
-    pool = Pool()
+    pool = Pool(6)
     outputs = pool.map(solveProblem, queue)
