@@ -1,0 +1,11 @@
+name instance-5-8-8-3-3-3.0-5.0-100
+status 103
+objective None
+solution None
+time 504.1251640319824
+nodes 6719
+cuts 33
+failed_cuts 0
+empty_cuts 5
+order_1_cuts 7
+order_2_cuts 21
