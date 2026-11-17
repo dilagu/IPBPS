@@ -1,4 +1,3 @@
-from bilevel import *
 import numpy as np
 import sys
 import os
@@ -7,6 +6,10 @@ import time
 from itertools import product
 from multiprocessing import Pool
 
+for v in ["OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "VECLIB_MAXIMUM_THREADS", "MKL_NUM_THREADS"]:
+    os.environ[v] = "1"
+
+from bilevel import *
 
 def readProblemFile(instance):
     f = open(f"instances/{instance}.prob", "r")
@@ -38,7 +41,7 @@ def readProblemFile(instance):
     return problem
 
 def solveProblem(instance):
-    with open(f"results/{instance}.sol", "w") as f, open(f"results/{instance}.log", "w") as logf:
+    with open(f"results_/{instance}.sol", "w") as f, open(f"results_/{instance}.log", "w") as logf:
             problem = readProblemFile(instance)
             print(f"> STARTED INSTANCE {instance}")
             solData = solve(problem, r=2, verbosity=7, fixedMessage=False, logFile=logf, doModelReduction=True)
@@ -78,5 +81,6 @@ if __name__ == "__main__":
         for i in range(N):
             queue.append(f"instance-{i+1}-{n1}-{n2}-{m1}-{m2}-{rmin}-{rmax}-100")
     
-    pool = Pool(6)
-    outputs = pool.map(solveProblem, queue)
+    with Pool(processes=3, maxtasksperchild=1) as pool:
+        for _ in pool.imap_unordered(solveProblem, queue, chunksize=1):
+            pass

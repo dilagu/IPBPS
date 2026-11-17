@@ -151,58 +151,59 @@ def solveLower(x, problem):
         lower problem optimal solution
     """
     
-    lower = cplex.Cplex()
-    lower.objective.set_sense(lower.objective.sense.minimize)
-    varnames = [f"x{i}" for i in range(problem.n1)] + [f"y{i}" for i in range(problem.n2)]
-    lower.variables.add(obj=[0]*problem.n, types=["I"]*problem.n, names=varnames, lb=[-cplex.infinity]*problem.n)
-    lower.linear_constraints.add(lin_expr=[[[i],[1]] for i in range(problem.n1)], rhs=[round(xx) for xx in x], senses=["E"]*problem.n1)
+    with cplex.Cplex() as lower:
+        lower.parameters.threads.set(1)
+        lower.objective.set_sense(lower.objective.sense.minimize)
+        varnames = [f"x{i}" for i in range(problem.n1)] + [f"y{i}" for i in range(problem.n2)]
+        lower.variables.add(obj=[0]*problem.n, types=["I"]*problem.n, names=varnames, lb=[-cplex.infinity]*problem.n)
+        lower.linear_constraints.add(lin_expr=[[[i],[1]] for i in range(problem.n1)], rhs=[round(xx) for xx in x], senses=["E"]*problem.n1)
 
-    lower.variables.add(obj=[1], types=["C"], names=["t"], lb=[-cplex.infinity])
-    
-    lin = [[i,-problem.lowerObj[1+i]] for i in range(problem.n) if problem.lowerObj[1+i] != 0] + [["t",1]]
-    lin = [list(row) for row in zip(*lin)]
+        lower.variables.add(obj=[1], types=["C"], names=["t"], lb=[-cplex.infinity])
+        
+        lin = [[i,-problem.lowerObj[1+i]] for i in range(problem.n) if problem.lowerObj[1+i] != 0] + [["t",1]]
+        lin = [list(row) for row in zip(*lin)]
 
-    if degree(problem.lowerObj,problem.n) > 1:
-        quad = []
-        for i in range(int(problem.n*(problem.n+1)/2)):
-            coef = -problem.lowerObj[1+problem.n+i]
-            if coef == 0:
-                continue
-            
-            exp = grlex(1+problem.n+i,problem.n)
-            var1 = 0
-            for j in range(problem.n):
-                if exp[j] > 0:
-                    var1 = j
-                    break
-            exp[var1] -= 1
-    
-            var2 = 0
-            for j in range(problem.n):
-                if exp[j] > 0:
-                    var2 = j
-                    break
-            quad.append([var1, var2, coef])
-        quad = [list(row) for row in zip(*quad)]
+        if degree(problem.lowerObj,problem.n) > 1:
+            quad = []
+            for i in range(int(problem.n*(problem.n+1)/2)):
+                coef = -problem.lowerObj[1+problem.n+i]
+                if coef == 0:
+                    continue
+                
+                exp = grlex(1+problem.n+i,problem.n)
+                var1 = 0
+                for j in range(problem.n):
+                    if exp[j] > 0:
+                        var1 = j
+                        break
+                exp[var1] -= 1
+        
+                var2 = 0
+                for j in range(problem.n):
+                    if exp[j] > 0:
+                        var2 = j
+                        break
+                quad.append([var1, var2, coef])
+            quad = [list(row) for row in zip(*quad)]
 
-        if len(lin) > 0:
-            lower.quadratic_constraints.add(rhs=problem.lowerObj[0], lin_expr=lin, quad_expr=quad, sense="G")
+            if len(lin) > 0:
+                lower.quadratic_constraints.add(rhs=problem.lowerObj[0], lin_expr=lin, quad_expr=quad, sense="G")
+            else:
+                lower.quadratic_constraints.add(rhs=problem.lowerObj[0], quad_expr=quad, sense="G")
         else:
-            lower.quadratic_constraints.add(rhs=problem.lowerObj[0], quad_expr=quad, sense="G")
-    else:
-        lower.linear_constraints.add(rhs=[problem.lowerObj[0]], lin_expr=[lin], senses="G")
+            lower.linear_constraints.add(rhs=[problem.lowerObj[0]], lin_expr=[lin], senses="G")
 
-    
-    for p in problem.lowerPoly:
-        cplexAddPolyConstraint(lower, problem.n, p)
+        
+        for p in problem.lowerPoly:
+            cplexAddPolyConstraint(lower, problem.n, p)
 
-    lower.set_results_stream(None)
-    lower.solve()
+        lower.set_results_stream(None)
+        lower.solve()
 
-    if lower.solution.get_status() in [101, 102]: # OPTIMAL
-        return lower.solution.get_objective_value(), lower.solution.get_values()[problem.n1:problem.n], lower.solution.get_status()
-    else:
-        return None, None, lower.solution.get_status()
+        if lower.solution.get_status() in [101, 102]: # OPTIMAL
+            return lower.solution.get_objective_value(), lower.solution.get_values()[problem.n1:problem.n], lower.solution.get_status()
+        else:
+            return None, None, lower.solution.get_status()
 
     
 class GenericProblemData:
@@ -904,6 +905,8 @@ def solve(problem, cutTol=0.001, r=2, initialR=1, verbosity=0, fixedMessage=Fals
     p.parameters.preprocessing.coeffreduce.set(0)
     p.parameters.preprocessing.boundstrength.set(0)
     p.parameters.preprocessing.aggregator.set(0)
+
+    p.parameters.threads.set(1)
 
 
     timeLimit = 7200
