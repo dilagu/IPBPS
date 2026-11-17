@@ -5,7 +5,7 @@ Non-linear Integer Bilevel Programming Solver
 
 from poly import *
 import cplex
-from cplex.callbacks import Context, ContextType, SolutionSource
+from cplex.callbacks import SolutionSource
 import numpy as np
 import mosek
 import mosek.fusion as mk
@@ -292,7 +292,7 @@ class SOCProblemData:
         A = -0.5*(A + A.T)
 
         eigvals, eigvec = np.linalg.eigh(A)
-        if np.any(eigvals) < 0:
+        if np.any(eigvals < 0):
             print("ERROR: INVALID NON-CONCAVE POLYNOMIAL")
             return
         
@@ -468,7 +468,7 @@ def cutgen_generic(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps=0.5, 
     m2 = len(problem.lowerPoly)
     m = m1 + m2
 
-    polyHat = [p for p in lowerPolyHat if degree(p, problem.n) >= 1]
+    polyHat = [list(p) for p in lowerPolyHat if degree(p, problem.n) >= 1]
     polyN = len(polyHat)
     for j in range(polyN):
         polyHat[j][0] += eps
@@ -544,7 +544,7 @@ def cutgen_soc(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps=0.5, verb
     linearPolyHat = []
     quadPolyHat = []
     for j in range(m2):
-        temp = lowerPolyHat[j]
+        temp = list(lowerPolyHat[j])
         temp[0] += eps
 
         deg = degree(temp, problem.n)
