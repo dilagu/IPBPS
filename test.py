@@ -1,3 +1,16 @@
+"""
+Diego Laborda Gutiérrez
+Test utility for NLIBP solver.
+
+Can be used by calling "python test.py <file> <verb> <modelReduction>" or "python test.py <file> <verb> <modelReduction> <lb> <ub>"
+
+- file: path to .prob file containing the problem instance.
+- verb: integer verbosity level (0 for no logging, 10 for max verbosity)
+- modelReduction: do model reduction? (1 for Yes, 0 for No)
+- lb: integer lower bound for all variables
+- ub: integer upper bound for all variables
+"""
+
 from bilevel import *
 import numpy as np
 
@@ -5,7 +18,7 @@ import sys
 import os
 
 def readProblemFile(instance):
-    f = open(f"instances/{instance}.prob", "r")
+    f = open(instance, "r")
     data = f.read().split("\n")
 
     n1 = int(data[0].split()[0])
@@ -38,7 +51,7 @@ if len(sys.argv)-1 not in [3, 5]:
     sys.exit(1)
 
 instance = sys.argv[1]
-if not os.path.isfile(f"instances/{instance}.prob"):
+if not os.path.isfile(instance):
     print(f"ERROR. COULDN'T FIND PROBLEM {instance}")
     sys.exit(1)
 
@@ -59,7 +72,7 @@ if len(sys.argv) == 6:
         print("WRONG USAGE. FOURTH AND FIFTH ARGUMENTS MUST BE NUMBERS")
         sys.exit(1)
 
-solData = solve(problem, r=2, verbosity=int(sys.argv[2]), fixedMessage=True, doModelReduction=(sys.argv[3]=="1"))
+solData = solve(problem, r=3, verbosity=int(sys.argv[2]), fixedMessage=True, doModelReduction=(sys.argv[3]=="1"))
 print(f"STATUS IS {solData["problemStatus"]}")
 print(f"OPTIMAL OBJECTIVE VALUE IS {solData["objectiveValue"]}")
 print(f"OPTIMAL SOLUTION IS {solData["solution"]}")

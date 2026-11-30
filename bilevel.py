@@ -16,6 +16,11 @@ import threading
 import sys
 
 class VerboseLogger:
+    """
+    Class to control the logging according to a verbosity parameter and to display a fixed progress message.
+
+    It is recommended to use a fixed message only when printing to a terminal and not to use it when printing to a file.
+    """
     
     def __init__(self, verbosity, fixed, doFixed=False, logFile=None):
         self.verbosity = verbosity
@@ -70,6 +75,7 @@ def cplexAddPolyConstraint(model, n, p):
     p : list
         list of polynomial coefficients in grlex
     """
+    
     p = [float(x) for x in p]
     
     lin = [[i,p[1+i]] for i in range(n) if p[1+i] != 0 ]
@@ -125,6 +131,7 @@ def mosekConeProductVar(model, cones, name):
     list
         list of all individual variables
     """
+
     variables = [model.variable(f"{name}-{i}", cone) for i,cone in enumerate(cones)]
     var = mk.Var.vstack(variables)
     return var, variables
@@ -376,6 +383,17 @@ class SOCProblemData:
         return np.block([b,A]) if block else (A,b)
 
 def fixAndCompactProblem(problem, fixed):
+    """
+    Reduces a problem's objective functions and constraints when a variable's value is fixed.
+
+    Parameters
+    ----------
+    problem : GenericProblemData or SOCProblemData
+        the problem to reduce
+    fixed : list
+        the list of fixed variable values. Must have length problem.n and has None at unfixed variables' corresponding indices
+    """
+
     n1 = problem.n1 - len([x for x in fixed[:problem.n1] if x is not None])
     n2 = problem.n2 - len([x for x in fixed[problem.n1:] if x is not None])
     n = n1 + n2
@@ -439,8 +457,18 @@ def cutgen(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps=0.5, verbosit
         problem data
     yhat : list
         list of variable values of improving lower problem solution
+    lowerObjHat : list
+        objective polynomial that defines the bilevel-free set along with the polynomials in lowerPolyHat
+    lowerPolyHat : list
+        list of constraint polynomials defining the bilevel-free set along with lowerObjHat
     eps : float, optional
         amount to inflate bilevel-free set (0.5 by default, should in (0,1))
+    verbosity : int
+        verbosity level for logging
+    logFile : TextIOBase
+        file object for logging. If None, logs to sys.stdout
+    timeLimit : float
+        time limit for the cut generation problem in seconds. Cut generation is interrumpted when it takes more than time limit seconds. Ignored if None
 
     Returns
     -------
@@ -453,6 +481,7 @@ def cutgen(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps=0.5, verbosit
     mosek.fusion.ProblemStatus
         cut generation program problem status
     """
+
     if type(problem) is GenericProblemData:
         return cutgen_generic(r, xstar, problem, yhat, lowerObjHat, lowerPolyHat, eps, verbosity, logFile, timeLimit)
     elif type(problem) is SOCProblemData:
@@ -636,7 +665,7 @@ class InfoBranchCallback(cplex.callbacks.BranchCallback):
     def __call__(self):
         current_node_id = self.get_node_ID()
         
-        parent_data = self.get_node_data() or {"cuts": [], "branching": [], "wasFathomed": False}
+        parent_data = self.get_node_data() or {"cuts": [], "branching": []}
         
         for i in range(self.get_num_branches()):
             objective_estimate, variables = self.get_branch(i)
@@ -646,8 +675,7 @@ class InfoBranchCallback(cplex.callbacks.BranchCallback):
             
             child_node_data = {
                 "cuts": parent_data["cuts"],
-                "branching": parent_data["branching"] + variables,
-                "wasFathomed": parent_data["wasFathomed"]
+                "branching": parent_data["branching"] + variables
             }
             
             self.make_branch(
@@ -668,22 +696,6 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
             return
 
         sol = [round(x) for x in self.get_values(self.varnames)]
-
-        """
-        isIntegral = True
-        for x in sol:
-            frac = 0.5 - abs((x%1) - 0.5)
-            if frac > 0.001:
-                isIntegral = False
-                break
-
-        if not isIntegral:
-            return
-        """
-
-        if self.get_node_data() and self.get_node_data()["wasFathomed"]:
-            self.log(0, "NODE WAS PREVIOUSLY FATHOMED")
-            return
 
         branchingPoly = []
         branching = []
@@ -761,15 +773,12 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
             self.log.setFixed(f"## INCUMBENT AT SOLUTION {self.incumbentSol} WITH OBJECTIVE VALUE {self.incumbentObj}. RUNNING FOR {round(self.get_time()-self.startTime,2)}s.")
         else:
             self.log.setFixed(f"## NO INCUMBENT FOUND YET. RUNNING FOR {round(self.get_time() - self.startTime,2)}s.")
-            
-                
         
         if self.doModelReduction and hasFixed and len([x for x in fixed if x is not None]) == self.problem.n:
             self.add_local(constraint = [[0], [0]], sense="G", rhs=1) # FATHOM. 0*x > 1
             self.log(7, f"NODE {self.get_node_ID()} IS BILEVEL-INFEASIBLE AND HAS ALL VARIABLES FIXED. FATHOMING") 
             self.log(5)
             return
-            
                 
         if self.incumbentObj is not None and self.get_objective_value() > self.incumbentObj:
             self.add_local(constraint = [[0], [0]], sense="G", rhs=1) # FATHOM. 0*x > 1
@@ -808,11 +817,13 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
         isEmpty = False
         while rr <= self.r:
             self.log(6, f"NODE {self.get_node_ID()} GENERATING CUT OF ORDER {rr} WITH SOLUTION {sol} AND IMPROVING SOLUTION {lowerOptVals}.")
-            timeLimit = self.startTime + self.timeLimit - self.get_time()
-            if timeLimit <= 0:
-                self.abort()
-                return
-            cut = cutgen(rr, solNotFixed, problem2, lowerOptValsNotFixed, lowerObjHat, lowerPolyHat, verbosity=self.log.verbosity, logFile=self.logFile, timeLimit=timeLimit)
+            cutTimeLimit = 0
+            if self.timeLimit is not None:
+                cutTimeLimit = self.startTime + self.timeLimit - self.get_time()
+                if cutTimeLimit <= 0:
+                    self.abort()
+                    return
+            cut = cutgen(rr, solNotFixed, problem2, lowerOptValsNotFixed, lowerObjHat, lowerPolyHat, verbosity=self.log.verbosity, logFile=self.logFile, timeLimit=cutTimeLimit)
             if cut[3] == ProblemStatus.DualInfeasible:
                 isEmpty = True
                 break
@@ -832,14 +843,7 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
             self.cutgenTally["failed"] += 1
             self.add_local(constraint = [[0], [0]], sense="G", rhs=1) # FATHOM. 0*x > 1
             self.log(5, f"NODE {self.get_node_ID()} FATHOMED BECAUSE CUT GEN FAILED.")
-            self.log(5, problem2.upperPoly, problem2.lowerPoly)
-            self.log(5, problem2.upperObj, problem2.lowerObj)
-            self.log(5, fixed)
-            self.log(5, solNotFixed, lowerOptValsNotFixed)
-            self.log(5, branching)
-            self.log(5, lowerPolyHat)
             self.log(5)
-            #sys.exit(0)
             return
 
         self.cutgenTally["success"] += 1
@@ -852,17 +856,22 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
         
         self.log(6, cutPoly)
         self.log(5)
-        
 
-        self.set_node_data({"cuts" : prevCuts + [cutPoly], "branching" : branching, "wasFathomed": False})
+        self.set_node_data({"cuts" : prevCuts + [cutPoly], "branching" : branching})
 
 class SharedState:
+    """
+    Class for sharing artificial incumbents between CutGenCallback and ArtificialIncumbentCallback
+    """
 
     def __init__(self):
         self.pendingSol = None
         self.lock = threading.Lock()
 
 class ArtificialIncumbentCallback(cplex.callbacks.HeuristicCallback):
+    """
+    Class for passing artificial incumbents to CPLEX
+    """
 
     def __call__(self):
         with self.shared.lock:
@@ -872,7 +881,7 @@ class ArtificialIncumbentCallback(cplex.callbacks.HeuristicCallback):
             return
         self.set_solution([list(range(self.n)), [float(v) for v in sol]])
 
-def solve(problem, cutTol=0.001, r=2, initialR=1, verbosity=0, fixedMessage=False, doModelReduction=True, logFile=None):
+def solve(problem, cutTol=0.001, r=2, initialR=1, doModelReduction=True, timeLimit=None, verbosity=0, logFile=None, fixedMessage=False):
     """
     Solve non-linear integer bilevel program.
 
@@ -886,6 +895,30 @@ def solve(problem, cutTol=0.001, r=2, initialR=1, verbosity=0, fixedMessage=Fals
         maximum order of Putinar relaxation to try (2 by default)
     initialR : int
         initial order of Putinar relaxation to try (1 by default)
+    doModelReduction :  bool
+        do model reduction when variables are fixed (True by default)
+    timeLimit : float
+        time limit in seconds for the problem optimization. Ignored if None
+    verbosity : int
+        verbosity level for logging (0 by default)
+    logFile : TextIOBase
+        file object for logging. If None, logs to sys.stdout
+    fixedMessage : bool
+        show fixed message for logging (False by default)
+
+    Returns
+    -------
+    dict
+        dictionary containing the problem solution information:
+        
+        - objective value
+        - solution
+        - CPLEX problem status
+        - number of visited nodes
+        - elapsed time
+        - cut generation counts
+
+        if time limit is reached, the objective value and solution correspond to the last found incumbent, which is not certified to be optimal.
     """
 
     log = VerboseLogger(verbosity, "## NO INCUMBENT FOUND YET", fixedMessage, logFile)
@@ -907,9 +940,8 @@ def solve(problem, cutTol=0.001, r=2, initialR=1, verbosity=0, fixedMessage=Fals
     p.parameters.preprocessing.aggregator.set(0)
 
     p.parameters.threads.set(1)
+    p.parameters.mip.limits.cutpasses.set(-1)
 
-
-    timeLimit = 7200
     p.parameters.timelimit.set(timeLimit)
 
     cut_cb = p.register_callback(CutGenCallback)

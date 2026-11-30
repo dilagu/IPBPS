@@ -75,6 +75,9 @@ def grlex(i, n):
 
     return alpha
 
+"""
+Cache monomial basis for efficiency
+"""
 @lru_cache(maxsize=None)
 def grlex_t(i,n):
     return tuple(int(v) for v in grlex(i,n))
@@ -106,25 +109,6 @@ def grlexinv(alpha):
         return int(alpha[0])
 
     return comb(int(len(alpha) + sum(alpha) - 1), len(alpha)) + grlexinv(alpha[1:])
-
-def exponentFactorial(alpha):
-    """
-    Product of factorials of exponents of monomial.
-
-    Parameters
-    ----------
-    alpha : numpy.ndarray
-        monomial
-
-    Returns
-    -------
-    int
-        product of factorial of exponents
-    """
-    
-    if len(alpha) == 0:
-        return 1
-    return factorial(int(alpha[0])) * exponentFactorial(alpha[1:])
 
 def momentMatrixComponent(d, n, gamma):
     """
@@ -180,6 +164,26 @@ def localizingMatrixComponent(d, n, gamma, f):
     return mat
 
 def localizingMap(d, r, n, f):
+    """
+    Sparse flat form of the localizing matrix's components of polynomial f
+
+    Parameters
+    ----------
+    d : int
+	    order of localizing matrix (usually r - ceil(degree(f)/2))
+    r : int
+        order of Lasserre relaxation
+    n : int
+        number of variables
+    f : list
+        list of polynomial coefficients in grlex
+
+    Returns
+    -------
+    mosek.Fusion.Matrix
+        sparse flat form of the localizing matrix's components
+    """
+
     k = s(d,n)
     N = s(2*r,n)
 
@@ -208,7 +212,7 @@ def localizingConjugate(d, r, n, f, X):
     Parameters
     ----------
     d : int
-	order of localizing matrix (usually r - ceil(degree(f)/2))
+	    order of localizing matrix (usually r - ceil(degree(f)/2))
     r : int
         order of Lasserre relaxation
     n : int
@@ -243,6 +247,7 @@ def u(x, d):
     ndarray
         lifted vector of monomials
     """
+
     n = len(x)
     vec = np.zeros(s(d, n))
     for i in rangeS(d, n):
@@ -300,6 +305,7 @@ def diffPoly(n, p, i, times=1):
     list
         differentiated polynomial 
     """
+
     if times == 0:
         return p
     pp = [0]*len(p)
@@ -390,6 +396,24 @@ def quadToPoly(A, b):
         return [poly1,poly2]
 
 def fixVarPoly(n, p, fixed):
+    """
+    Calculate the coefficients of a polynomial after fixing variable values
+
+    Parameters
+    ----------
+    n : int
+        number of variables
+    p : list
+        list of polynomial coefficients in grlex
+    fixed : list
+        list of fixed variable values. Must have length n and None values indicate a free variable
+
+    Returns
+    -------
+    list
+        polynomial coefficients in grlex after fixing variables
+    """
+
     temp = [0]*len(p)
     for i, coef in enumerate(p):
         if coef == 0:
@@ -404,6 +428,25 @@ def fixVarPoly(n, p, fixed):
     return temp
 
 def compactPoly(n, p, remove):
+    """
+    Reduce a polynomial by dropping variables.
+    Dropped variables are assumed to be 0. If some variables are fixed to non-zero values, fix before compacting or use fixAndCompactPoly instead.
+
+    Parameters
+    ----------
+    n : int
+        original number of variables
+    p : list
+        list of polynomial coefficients in grlex
+    remove : list
+        list of indices of variables to fix
+
+    Returns
+    -------
+    list
+        polynomial coefficients in grlex after dropping variables
+    """
+
     removeList = np.array([i in remove for i in range(n)])
     nn = n-len(remove)
     compacted = [0]*s(degree(p,n),nn)
@@ -415,11 +458,45 @@ def compactPoly(n, p, remove):
     return compacted 
 
 def fixAndCompactPoly(n, p, fixed):
+    """
+    Fix a polynomial's variable values and then reduce it by dropping the fixxed variables. Equivalent to using fixedPoly and then compactPoly
+
+    Parameters
+    ----------
+    n : int
+        number of variables
+    p : list
+        list of polynomial coefficients in grlex
+    fixed : list
+        list of fixed variable values. Must have length n and None values indicate a free variable
+
+    Returns
+    -------
+    list
+        polynomial coefficients in grlex after fixing and dropping variables
+    """
+
     fixedPoly = fixVarPoly(n, p, fixed)
     remove = [i for i in range(n) if fixed[i] is not None]
     return compactPoly(n,fixedPoly,remove)
 
 def raisePoly(p, prevRemoved):
+    """
+    Raise a polynomial to a higher variable space. Adds monomials with a zero coefficient corresponding to new variables.
+
+    Parameters
+    ----------
+    p : list
+        list of polynomial coefficients in grlex
+    prevRemoved : list
+        list of bools. The resulting polynomial will have as many variables as len(prevRemoved). The number of False entries must be the number of variables of p
+
+    Returns
+    -------
+    list
+        raised polynomial coefficients in grlex
+    """
+
     prevRemoved = np.array(prevRemoved)
     if (prevRemoved == False).all():
         return p

@@ -1,3 +1,7 @@
+"""
+Diego Laborda Gutiérrez
+NLIBP instance generation
+"""
 from poly import *
 from bilevel import SOCProblemData
 import numpy as np
@@ -30,7 +34,8 @@ def randomQuadraticProblem(n1, n2, m1, m2, rmin, rmax, M, seed=None):
 
     for j in range(m2):
         radii = rng.uniform(low=rmin, high=rmax, size=n)
-        Q,_ = np.linalg.qr(rng.normal(size=(n,n)))
+        Q,R = np.linalg.qr(rng.normal(size=(n,n)))
+        Q *= np.diag(np.sign(np.diag(R)))
         Abar = Q @ np.diag(radii**-2) @ Q.T
         A = np.round(M * Abar)
 
@@ -75,22 +80,23 @@ def generateProblem(name, n1, n2, m1, m2, rmin, rmax, M):
         f.write(f"# M      {M}\n")
         f.write(f"# seed   {seed}")
 
-nn = [n for n in range(1,10 + 1)] # from 1 to 10 variables each level
-mm = [m for m in range(1,3 + 1)] # from 1 to 3 constraints each level
-RR = [(3.0,5.0), (5.0,10.0), (10.0,15.0)]
-MM = [100,200,500]
+if __name__ == "__main__":
+    nn = [n for n in range(1,10 + 1)] # from 1 to 10 variables each level
+    mm = [m for m in range(1,3 + 1)] # from 1 to 3 constraints each level
+    RR = [(3.0,5.0), (5.0,10.0), (10.0,15.0)]
+    MM = [100,200,500]
 
-N = 10
+    N = 10
 
-for args in product(nn, mm, RR, MM):
-    n1 = args[0]
-    n2 = args[0]
-    m1 = args[1]
-    m2 = args[1]
-    rmin = args[2][0]
-    rmax = args[2][1]
-    M = args[3]
-    
-    for i in range(N):
-        name = f"instance-{i+1}"
-        generateProblem(name, n1, n2, m1, m2, rmin, rmax, M)
+    for args in product(nn, mm, RR, MM):
+        n1 = args[0]
+        n2 = args[0]
+        m1 = args[1]
+        m2 = args[1]
+        rmin = args[2][0]
+        rmax = args[2][1]
+        M = args[3]
+        
+        for i in range(N):
+            name = f"instance-{i+1}"
+            generateProblem(name, n1, n2, m1, m2, rmin, rmax, M)

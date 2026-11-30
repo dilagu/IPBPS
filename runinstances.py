@@ -1,3 +1,8 @@
+"""
+Diego Laborda Gutiérrez
+Parallel execution of all instances
+"""
+
 import numpy as np
 import sys
 import os
