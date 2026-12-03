@@ -31,7 +31,7 @@ In order to run a single instance, run `python test.py <file> <verb> <modelReduc
 
 In Python, a `GenericProblemData` or `SOCProblemData` object representing a bilevel problem can be passed to the `solve` method present in `bilevel.py` to solve said problem.
 
-A problem represented by a `GenericProblemData` allows arbitrary degree multivariate polynomial constraints, while using `SOCProblemData` allows only affine constraints or quadratic polynomial constraints resulting from SOCP constraints.
+A problem represented by a `GenericProblemData` allows arbitrary degree multivariate polynomial constraints, while using `SOCProblemData` allows only affine constraints or quadratic polynomial constraints resulting from SOCP constraints. However, because of CPLEX's limitations, only quadratic constraints are currently supported.
 A `SOCProblemData` problem is solved using the lighter *hybrid* method described in in Blanco et al. Currently, only convex quadratic polynomials are allowed for `SOCProblemData` problems.
 Lastly, both objective functions in any bilevel problem are assumed to be linear and `bilevel.py` currently ignores any higher-order terms.
 
