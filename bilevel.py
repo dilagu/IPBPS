@@ -942,7 +942,8 @@ def solve(problem, cutTol=0.001, r=2, initialR=1, doModelReduction=True, timeLim
     p.parameters.threads.set(1)
     p.parameters.mip.limits.cutpasses.set(-1)
 
-    p.parameters.timelimit.set(timeLimit)
+    if timeLimit is not None:
+        p.parameters.timelimit.set(timeLimit)
 
     cut_cb = p.register_callback(CutGenCallback)
     cut_cb.problem = problem
