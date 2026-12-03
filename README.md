@@ -63,3 +63,16 @@ Polynomial constraints and objectives are formatted as coefficient arrays in *gr
     print(sol["solution"])
     # x=5 and y=0 is optimal for the bilevel problem
     
+## Citation
+
+If this repository is used in other work, please cite the accompanying paper.
+The final journal citation and repository DOI can be added here after
+publication and archival release.
+
+## License
+
+The authors' original software and repository content are distributed under
+the BSD 3-Clause License. See `LICENSE` for the complete terms.
+
+The license does not cover MOSEK, CPLEX, or other third-party software. Users
+must install those packages and obtain the corresponding licenses separately.
