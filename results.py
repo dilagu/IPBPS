@@ -7,7 +7,7 @@ nn = [n for n in range(2,10+1,2)]
 nn = [n for n in range(1,10+1)]
 mm = [m for m in range(1,3 + 1)]
 RR = [(3.0,5.0), (5.0,10.0), (10.0,15.0)]
-MM = [100,200,500]
+MM = [100]
 
 NN = [N for N in range(1,10+1)]
 
