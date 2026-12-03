@@ -1,3 +1,8 @@
+"""
+Diego Laborda Gutiérrez
+Collect all solution information into a .csv file
+"""
+
 import csv
 from itertools import product
 
