@@ -49,7 +49,7 @@ def solveProblem(instance):
     with open(f"results_/{instance}.sol", "w") as f, open(f"results_/{instance}.log", "w") as logf:
             problem = readProblemFile(instance)
             print(f"> STARTED INSTANCE {instance}")
-            solData = solve(problem, r=2, verbosity=7, fixedMessage=False, logFile=logf, doModelReduction=True)
+            solData = solve(problem, r=2, verbosity=7, fixedMessage=False, logFile=logf, doModelReduction=True, timeLimit=7200)
             print(f"< SOLVED INSTANCE {instance}")
             
             f.write(f"name {instance}\n")
