@@ -49,7 +49,7 @@ Polynomial constraints and objectives are formatted as coefficient arrays in *gr
     problem = GenericProblemData(1, 1, [0,2,1], [0,0,1])
   
     # Upper constraint x >= y²  <--> 0 + 1x + 0y + 0x² + 0xy - 1y² >= 0
-    problem.addUpperPolyConstraint([0,1,0,0,0,0,-1])
+    problem.addUpperPolyConstraint([0,1,0,0,0,-1])
   
     # Upper constraint y <= 0 <--> 0 + 0x - 1y >= 0
     problem.addUpperPolyConstraint([0,0,-1])
