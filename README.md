@@ -15,6 +15,25 @@ The repository's structure is as follows:
 
 Solving any bilevel problem through `bilevel.py`'s utilities requires both MOSEK and CPLEX, along with their Python APIs.
 
+## Instance Format
+
+Each `.prob` file describes an integer polynomial bilevel problem as described in Blanco et al. They have the following structure
+
+    <n1> <n2>
+    upper
+    <upper objective function>
+    <upper constraint>
+    <upper constraint>
+    ...
+    lower
+    <lower objective function>
+    <lower constraint>
+    <lower constraint>
+    ...
+    end
+
+`n1` and `n2` are the numbers of scalar upper and lower variables, respectively. `upper objective function`, `upper constraint`, `lower objective function` and `lower constraint` are each a line of the file describing a polynomial constraint. The format of these lines is simply the polynomial's coefficient list in *grlex* order, separated by spaces. Even though they are ignored, `upper objective function` and `lower objective function` include the constant term in the polynomial as the first element in the coefficient list, which is 0 in every instance. Everything after `end` is ignored by the scripts in this repository.
+
 ## Usage
 
 In order to replicate the results from the paper, execute `runinstances.py` and then `results.py`.
@@ -23,7 +42,7 @@ The instances in `instances/` can be generated running `instancegen.py`, but sin
 The seed used to generate each instance is present in its `.prob` file.
 
 In order to run a single instance, run `python test.py <file> <verb> <modelReduction>` or `python test.py <file> <verb> <modelReduction> <lb> <ub>`, where
-- `file` is  the path to .prob file containing the problem instance.
+- `file` is  the path to the `.prob` file containing the problem instance.
 - `verb`is the integer verbosity level (0 for no logging, 10 for max verbosity)
 - `modelReduction` determines whether to perform model reduction (1 for Yes, 0 for No)
 - `lb` is an additional integer lower bound for all variables
@@ -62,6 +81,17 @@ Polynomial constraints and objectives are formatted as coefficient arrays in *gr
   
     print(sol["solution"])
     # x=5 and y=0 is optimal for the bilevel problem
+
+A corresponding `.prob` file for this problem would be the following:
+
+    1 1
+    upper
+    0 2 1
+    0 1 0 0 0 -1
+    lower
+    0 0 1
+    25 0 0 -1 0 -1
+    end
     
 ## Citation
 
