@@ -817,7 +817,7 @@ class CutGenCallback(cplex.callbacks.LazyConstraintCallback):
         isEmpty = False
         while rr <= self.r:
             self.log(6, f"NODE {self.get_node_ID()} GENERATING CUT OF ORDER {rr} WITH SOLUTION {sol} AND IMPROVING SOLUTION {lowerOptVals}.")
-            cutTimeLimit = 0
+            cutTimeLimit = None
             if self.timeLimit is not None:
                 cutTimeLimit = self.startTime + self.timeLimit - self.get_time()
                 if cutTimeLimit <= 0:
